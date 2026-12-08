@@ -2,6 +2,7 @@ package com.torres.smoovcontroller;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -49,6 +50,23 @@ import com.torres.smoovcontroller.ble.SmoovDriveSettings;
 @Config(sdk = 34)
 @LooperMode(LooperMode.Mode.PAUSED)
 public class MainActivityDiagnosticsTest {
+    @Test
+    public void errorsAreVisibleInCockpitAndSettings() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        SmoovBleController.StatusCallback callback =
+                (SmoovBleController.StatusCallback) callbackField.get(activity);
+        callback.onError("Testfehler");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(((TextView) activity.findViewById(R.id.tvCockpitStatus)).getText()
+                .toString().contains("Testfehler"));
+        assertTrue(((TextView) activity.findViewById(R.id.tvWorkflow)).getText()
+                .toString().contains("Testfehler"));
+        lifecycle.destroy();
+    }
+
     @Test
     public void activeEcoSettingsDialogUpdatesStepWithoutChangingSupport() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
@@ -100,6 +118,7 @@ public class MainActivityDiagnosticsTest {
         Method open = MainActivity.class.getDeclaredMethod("showActiveDriveSettingsDialog");
         open.setAccessible(true);
         open.invoke(activity);
+        shadowOf(Looper.getMainLooper()).idle();
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         EditText first = firstEditText(dialog.getWindow().getDecorView());
         EditText cutoff = (EditText) ((ViewGroup) first.getParent()).getChildAt(3);
@@ -109,6 +128,9 @@ public class MainActivityDiagnosticsTest {
         verify(controller, never()).writeActiveDriveSettings(anyInt(), org.mockito.ArgumentMatchers.isNull(),
                 org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), eq(50));
         AlertDialog warning = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertNotSame(dialog, warning);
+        assertTrue(((TextView) warning.findViewById(android.R.id.message)).getText()
+                .toString().contains("Kurvendynamik"));
         warning.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         verify(controller).writeActiveDriveSettings(eq(3), org.mockito.ArgumentMatchers.isNull(),

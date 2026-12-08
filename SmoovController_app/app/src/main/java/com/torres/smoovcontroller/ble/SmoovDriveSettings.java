@@ -3,6 +3,7 @@ package com.torres.smoovcontroller.ble;
 import java.util.Arrays;
 
 public final class SmoovDriveSettings {
+    public enum PerformanceMode { SOFT, SPORT }
     private static final int PAYLOAD_SIZE = 11;
     private static final int[] RAMP_VALUES = {
             10, 20, 30, 40, 50, 60, 70, 80, 85, 90,
@@ -76,7 +77,15 @@ public final class SmoovDriveSettings {
 
     public byte[] toMyWritePayload(Integer support, Integer speedStepTenthsKmh, Integer rampUp,
                                    Integer cutoffAngle) {
+        return toMyWritePayload(support, speedStepTenthsKmh, rampUp, cutoffAngle, null);
+    }
+
+    public byte[] toMyWritePayload(Integer support, Integer speedStepTenthsKmh, Integer rampUp,
+                                   Integer cutoffAngle, PerformanceMode performanceMode) {
         validateMyChanges(support, speedStepTenthsKmh, rampUp, cutoffAngle);
+        if (cutoffAngle != null && performanceMode == null) {
+            throw new IllegalArgumentException("Für den Abschaltwinkel Soft oder Sport auswählen");
+        }
         if (getMotorSupport() < 10 || getMotorSupport() > 100 ||
                 getMaxSpeedMmPerSec() < 556 || getMaxSpeedMmPerSec() > 5556 ||
                 (payload[3] & 0xff) > 180 || (payload[4] & 0xff) > 180 ||
@@ -87,6 +96,32 @@ public final class SmoovDriveSettings {
         byte[] write = toWritePayload(null, speedStepTenthsKmh, rampUp);
         if (support != null) write[1] = support.byteValue();
         if (cutoffAngle != null) write[6] = cutoffAngle.byteValue();
+        if (performanceMode != null) {
+            int angle = cutoffAngle != null ? cutoffAngle : getCutoffAngle();
+            int index = Arrays.binarySearch(CUTOFF_VALUES, angle);
+            if (index < 0) throw new IllegalArgumentException("Gelesener Abschaltwinkel ist nicht unterstützt");
+            int speed = getMaxSpeedMmPerSec() * 36;
+            int reduction;
+            if (performanceMode == PerformanceMode.SOFT) {
+                int[][] values = {
+                        {18, 8, 7}, {21, 11, 8}, {12, 12, 9},
+                        {32, 22, 12}, {37, 27, 17}
+                };
+                reduction = values[index][speed <= 40000 ? 0 : speed <= 70000 ? 1 : 2];
+            } else {
+                int[][] values = {
+                        {3, 6, 6, 6}, {6, 2, 2, 2}, {5, 3, 3, 3},
+                        {6, 7, 8, 10}, {6, 8, 10, 12}
+                };
+                if (index >= 3 && speed > 100000) {
+                    throw new IllegalArgumentException("Sport-Einstellung für diese Geschwindigkeit nicht verfügbar");
+                }
+                reduction = values[index][speed <= 70000 ? 0 : speed <= 80000 ? 1 : speed <= 90000 ? 2 : 3];
+            }
+            write[4] = (byte) (angle - 7);
+            write[5] = (byte) (angle - 23);
+            write[7] = (byte) reduction;
+        }
         return write;
     }
 

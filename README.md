@@ -26,11 +26,12 @@ An already started write cannot be recalled. Personal details are stored locally
 in the PIN-protected vault.
 The speed display can be switched between km/h and mph. Profile changes remain
 unavailable when the target profile's complete parameters are unknown.
-In confirmed standby, the active profile's speed step and acceleration can be
-edited after a fresh read; MY also allows the support level to be edited.
+In confirmed standby, the active profile's speed step, acceleration and cutoff
+angle can be edited after a fresh read; MY also allows the support level to be
+edited. Higher cutoff values require a separate warning confirmation.
 The settings redesign is incomplete: language selection, profile switching
-with known target parameters, and performance settings such as the cutoff
-angle are not yet available.
+with known target parameters, and further performance settings are not yet
+available.
 
 The cockpit and setup are still under development and have not been tested on
 the device. Test only with the drive secured off the wheelchair and accessible

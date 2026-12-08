@@ -709,7 +709,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (reconnectAttempts >= 10) {
-            Toast.makeText(this, "Wiederverbindung fehlgeschlagen. Bitte manuell verbinden.", Toast.LENGTH_LONG).show()
+            val message = "Wiederverbindung fehlgeschlagen. Bitte manuell verbinden."
+            findViewById<TextView>(R.id.tvWorkflow).text = message
+            findViewById<TextView>(R.id.tvCockpitStatus).text = message
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             autoConnectRequested = false
             return
         }
@@ -983,6 +986,8 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 Toast.makeText(this@MainActivity, "Fehler: $msg", Toast.LENGTH_LONG).show()
                 updatePairingControls()
+                findViewById<TextView>(R.id.tvWorkflow).text = "Fehler: $msg"
+                findViewById<TextView>(R.id.tvCockpitStatus).text = "Fehler: $msg"
             }
         }
 
@@ -1135,6 +1140,12 @@ class MainActivity : AppCompatActivity() {
         val step = field("Schrittweite in 0,1 km/h (aktuell ${settings.speedStepHundredthsKmh / 100.0} km/h)")
         val ramp = field("Beschleunigung (aktuell ${settings.rampUp})")
         val cutoff = field("Abschaltwinkel (aktuell ${settings.cutoffAngle})")
+        val performance = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity,
+                android.R.layout.simple_spinner_dropdown_item,
+                listOf("Performance unverändert", "Soft", "Sport"))
+            contentDescription = "Performance-Einstellung"
+        }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 0, 32, 0)
@@ -1142,13 +1153,14 @@ class MainActivity : AppCompatActivity() {
                 text = "Leere Felder bleiben unverändert. " +
                     (if (profile == 5) "Unterstützung: 10, 20, 30, 40, 50 oder 55 %. " else "") +
                     "Schrittweite: 1–10. Beschleunigung: 10–190 in zulässigen Stufen. " +
-                    "Abschaltwinkel: 35, 40, 45, 50 oder 55. " +
+                    "Abschaltwinkel: 35, 40, 45, 50 oder 55; dazu Soft oder Sport auswählen. " +
                     "Änderungen beeinflussen das Fahrverhalten."
             })
             if (profile == 5) addView(support)
             addView(step)
             addView(ramp)
             addView(cutoff)
+            addView(performance)
         }
         val scroll = android.widget.ScrollView(this).apply { addView(content) }
         val dialog = AlertDialog.Builder(this)
@@ -1167,24 +1179,29 @@ class MainActivity : AppCompatActivity() {
                     return@setOnClickListener
                 }
                 val selected = values.map { it.toIntOrNull() }
-                if (selected.all { it == null }) {
+                val performanceMode = when (performance.selectedItemPosition) {
+                    1 -> SmoovDriveSettings.PerformanceMode.SOFT
+                    2 -> SmoovDriveSettings.PerformanceMode.SPORT
+                    else -> null
+                }
+                if (selected.all { it == null } && performanceMode == null) {
                     support.error = "Mindestens ein Feld ausfüllen"
                     return@setOnClickListener
                 }
                 try {
-                    settings.toMyWritePayload(selected[0], selected[1], selected[2], selected[3])
+                    settings.toMyWritePayload(selected[0], selected[1], selected[2], selected[3], performanceMode)
                 } catch (e: IllegalArgumentException) {
                     Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
                 val send = {
-                    if (controller.writeActiveDriveSettings(profile, selected[0], selected[1], selected[2], selected[3])) {
+                    if (controller.writeActiveDriveSettings(profile, selected[0], selected[1], selected[2], selected[3], performanceMode)) {
                         dialog.dismiss()
                         updateDriveControls()
                         updatePairingControls()
                     }
                 }
-                if (selected[3]?.let { it >= 50 } == true) {
+                if (performanceMode != null || selected[3]?.let { it >= 50 } == true) {
                     AlertDialog.Builder(this)
                         .setTitle("Fahrverhalten ändert sich")
                         .setMessage("Ein hoher Abschaltwinkel verändert die Kurvendynamik. " +

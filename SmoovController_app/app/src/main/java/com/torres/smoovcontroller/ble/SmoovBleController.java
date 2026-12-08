@@ -277,6 +277,7 @@ public class SmoovBleController {
     private Integer mySupport;
     private Integer myStep;
     private Integer myCutoffAngle;
+    private SmoovDriveSettings.PerformanceMode myPerformanceMode;
     private Integer myRamp;
     private int myTargetProfile = -1;
     private byte[] expectedMySettings;
@@ -1615,16 +1616,25 @@ public class SmoovBleController {
 
     public boolean writeActiveDriveSettings(int profile, Integer support, Integer step, Integer ramp,
                                             Integer cutoffAngle) {
+        return writeActiveDriveSettings(profile, support, step, ramp, cutoffAngle, null);
+    }
+
+    public boolean writeActiveDriveSettings(int profile, Integer support, Integer step, Integer ramp,
+                                            Integer cutoffAngle, SmoovDriveSettings.PerformanceMode performanceMode) {
         if (profile < 2 || profile > 5 || (profile != 5 && support != null)) {
             notifyError("Unzulässiges Fahrprofil oder Unterstützungswert");
             return false;
         }
-        if (support == null && step == null && ramp == null && cutoffAngle == null) {
+        if (support == null && step == null && ramp == null && cutoffAngle == null && performanceMode == null) {
             notifyError("Keine Fahrparameter-Änderung ausgewählt");
             return false;
         }
         if (!isControlUnitInStandby()) {
             notifyError("Fahrparameter nur bei bestätigtem Standby ändern");
+            return false;
+        }
+        if (cutoffAngle != null && performanceMode == null) {
+            notifyError("Für den Abschaltwinkel Soft oder Sport auswählen");
             return false;
         }
         try {
@@ -1641,6 +1651,7 @@ public class SmoovBleController {
         myStep = step;
         myRamp = ramp;
         myCutoffAngle = cutoffAngle;
+        myPerformanceMode = performanceMode;
         myTargetProfile = profile;
         myWriteGuard = new SettingWriteGuard(true);
         myWriteStage = MyWriteStage.READ_BEFORE;
@@ -1659,6 +1670,7 @@ public class SmoovBleController {
         myStep = null;
         myRamp = null;
         myCutoffAngle = null;
+        myPerformanceMode = null;
         myTargetProfile = -1;
         expectedMySettings = null;
     }
@@ -1727,7 +1739,8 @@ public class SmoovBleController {
                 }
                 byte[] writePayload;
                 try {
-                    writePayload = settings.toMyWritePayload(mySupport, myStep, myRamp, myCutoffAngle);
+                    writePayload = settings.toMyWritePayload(mySupport, myStep, myRamp,
+                            myCutoffAngle, myPerformanceMode);
                 } catch (IllegalArgumentException e) {
                     finishMyWrite(false, e.getMessage());
                     return;
