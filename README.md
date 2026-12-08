@@ -7,14 +7,16 @@ Local captures, device-specific analysis helpers, private notes, generated files
 and third-party reference material are intentionally excluded.
 
 When no complete device setup is saved, the app searches for nearby SMOOV
-power units. A single found device is selected automatically; if several are
-found during the short discovery window, select the intended device. Keep other
-SMOOV devices out of range when the intended device must be selected automatically:
-another device may advertise after the window. Scan the drive QR code and then the control
-unit QR code. The app searches for the control endpoint and opens the cockpit
+power units. Confirm the first device as soon as it is found; if more devices
+appear before confirmation, select the intended drive. Scan the drive QR code
+and then the control unit QR code. The app searches for the control endpoint
+in the background and connects automatically when one is found. If more than
+one appears during the short discovery window, select the intended endpoint.
+Keep other SMOOV devices out of range: another device may advertise after the
+window. The app opens the cockpit
 once the control session is ready. Both addresses are saved encrypted after the
 control endpoint probe succeeds. Setup can be cancelled and started again from the settings;
-the device selection is replaced only after a successful new probe, but a new
+the other controls remain inaccessible during setup. The device selection is replaced only after a successful new probe, but a new
 pairing can affect the previous pairing even if setup is not completed. Bluetooth
 permissions are required, and Android 6–11 also requires location permission
 for BLE scanning. Search can be repeated from the connection menu. PIN protection

@@ -617,6 +617,7 @@ public class MainActivityDiagnosticsTest {
         Method add = MainActivity.class.getDeclaredMethod("addDiscoveredDevice", targetType, String.class, String.class);
         add.setAccessible(true);
         EditText address = activity.findViewById(R.id.etDeviceMac);
+        address.setText("");
 
         target.set(activity, power);
         add.invoke(activity, power, "02:00:00:00:00:01", "smoov_test");
@@ -681,6 +682,9 @@ public class MainActivityDiagnosticsTest {
         target.setAccessible(true);
         assertEquals("POWER_UNIT", target.get(activity).toString());
         assertEquals(View.VISIBLE, activity.findViewById(R.id.setupWizard).getVisibility());
+        assertEquals(View.GONE, activity.findViewById(R.id.cockpit).getVisibility());
+        assertEquals(View.GONE, activity.findViewById(R.id.mainScroll).getVisibility());
+        assertTrue(activity.findViewById(R.id.setupWizard).isClickable());
         verify(controller, never()).connect(org.mockito.ArgumentMatchers.anyString());
         controllerField.set(activity, original);
         lifecycle.destroy();

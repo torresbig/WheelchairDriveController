@@ -1903,11 +1903,11 @@ class MainActivity : AppCompatActivity() {
             val logView = findViewById<TextView>(R.id.tvDiagnostics)
             logView.text = diagnosticEvents.joinToString("\n")
         }
+    }
 
-        private fun setupDiagnostic(message: String) {
-            Log.i("SmoovSetup", message)
-            addDiagnostic(message)
-        }
+    private fun setupDiagnostic(message: String) {
+        Log.i("SmoovSetup", message)
+        addDiagnostic(message)
     }
 
     private fun copyDiagnostics() {
