@@ -604,6 +604,20 @@ public class SmoovBleController {
         socRequest.reset();
         clearBatteryRefresh();
         Arrays.fill(profileSnapshots, null);
+        try {
+            if (keyStore.isPinConfigured()) {
+                for (int profile = 2; profile <= 5; profile++) {
+                    byte[] saved = keyStore.loadDriveProfile(puAddress, profile);
+                    if (saved != null) {
+                        new SmoovDriveSettings(saved).toMyWritePayload(null, null, null);
+                        profileSnapshots[profile] = saved;
+                    }
+                }
+            }
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            Arrays.fill(profileSnapshots, null);
+            notifyError("Gespeicherte Fahrprofile konnten nicht geladen werden; Profilwechsel gesperrt");
+        }
         notifyDiagnostic("GATT-Verbindungsversuch zur Power Unit " + redactAddress(puAddress));
         puConnected = false;
         puGattReady = false;
@@ -1660,7 +1674,7 @@ public class SmoovBleController {
 
     public boolean switchDriveProfile(int profile) {
         if (!hasDriveProfileSnapshot(profile)) {
-            notifyError("Profilwechsel nicht verfügbar: vollständiger Zielparametersatz wurde in dieser Verbindung nicht gelesen");
+            notifyError("Profilwechsel nicht verfügbar: vollständiger Zielparametersatz ist nicht gespeichert");
             return false;
         }
         if (!isControlUnitInStandby() || !isAesCommunicationReady()
@@ -1887,6 +1901,15 @@ public class SmoovBleController {
                 try {
                     settings.toMyWritePayload(null, null, null);
                     profileSnapshots[profile] = settings.toReadPayload();
+                    if (puAddress != null) {
+                        try {
+                            if (keyStore.isPinConfigured()) {
+                                keyStore.saveDriveProfile(puAddress, profile, profileSnapshots[profile]);
+                            }
+                        } catch (IllegalStateException e) {
+                            notifyError("Fahrprofil konnte nicht verschlüsselt gespeichert werden");
+                        }
+                    }
                 } catch (IllegalArgumentException e) {
                     profileSnapshots[profile] = null;
                     notifyDiagnostic("Fahrprofil nicht für Wechsel vorgemerkt: unzulässiger Parametersatz");

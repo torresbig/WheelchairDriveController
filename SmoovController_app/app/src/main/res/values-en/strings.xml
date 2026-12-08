@@ -64,9 +64,9 @@
     <string name="active_suffix">%1$s (active)</string>
     <string name="driving_profile">Driving profile</string>
     <string name="profile_switch_unavailable">Profile switch unavailable</string>
-    <string name="profile_missing_settings">The complete parameters of the selected profile were not read during this connection. Nothing will be sent to the drive, to protect existing settings.</string>
+    <string name="profile_missing_settings">No complete driving parameters have been saved for this profile yet. Nothing will be sent to the drive, to protect existing settings.</string>
     <string name="profile_switch_question">Change driving profile?</string>
-    <string name="profile_switch_warning">The parameters read during this connection will be restored. Switching is possible only in confirmed standby and the result will be read back completely. A different maximum speed prevents switching. Test new profile functions only on a secured workshop stand.</string>
+    <string name="profile_switch_warning">The driving parameters saved for this SMOOV will be restored. Changes made by another app may be overwritten. Switching is possible only in confirmed standby and the result will be read back completely. A different maximum speed prevents switching. Test new profile functions only on a secured workshop stand.</string>
     <string name="profile_switch">Change profile</string>
     <string name="unit_save_error">Could not save unit</string>
     <string name="pin_enter">Enter PIN</string>

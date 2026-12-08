@@ -1,8 +1,10 @@
 package com.torres.smoovcontroller.ble;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -18,6 +20,42 @@ import org.robolectric.annotation.Config;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, manifest = Config.NONE)
 public class SmoovPinStoreTest {
+    @Test
+    public void profilesAreEncryptedSeparatedByDeviceAndRestoredAfterUnlock() throws Exception {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("pin-drive-profiles", Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        SmoovPinStore vault = new SmoovPinStore(prefs);
+        vault.configure("1234".toCharArray());
+        SmoovKeyStore store = new SmoovKeyStore(RuntimeEnvironment.getApplication());
+        java.lang.reflect.Field field = SmoovKeyStore.class.getDeclaredField("pinStore");
+        field.setAccessible(true);
+        field.set(store, vault);
+        byte[] settings = {40, 4, 87, 38, 22, 45, 16, 0, 50, 0, 85};
+        store.saveDriveProfile("device-a", 3, settings);
+        assertNotEquals(android.util.Base64.encodeToString(settings, android.util.Base64.NO_WRAP),
+                prefs.getString("_drive_profile:device-a:3", null));
+        assertNull(store.loadDriveProfile("device-a", 2));
+        assertNull(store.loadDriveProfile("device-b", 3));
+        store.lock();
+        try {
+            store.loadDriveProfile("device-a", 3);
+            fail("locked vault returned profile");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("gesperrt"));
+        }
+        assertTrue(store.unlockPin("1234".toCharArray()));
+        assertArrayEquals(settings, store.loadDriveProfile("device-a", 3));
+        vault.put("_drive_profile:device-a:2", "invalid");
+        try {
+            store.loadDriveProfile("device-a", 2);
+            fail("invalid profile accepted");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("beschädigt"));
+        }
+        store.reset();
+    }
+
     @Test
     public void personalDataIsEncryptedAndRequiresPinAfterRestart() {
         SharedPreferences prefs = RuntimeEnvironment.getApplication()

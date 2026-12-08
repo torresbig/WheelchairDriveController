@@ -93,6 +93,29 @@ public class SmoovKeyStore {
         return pinStore().get("_personal_data");
     }
 
+    public synchronized void saveDriveProfile(String powerAddress, int profile, byte[] settings) {
+        if (powerAddress == null || profile < 2 || profile > 5 || settings == null || settings.length != 11) {
+            throw new IllegalArgumentException("Ungültige Geräteadresse oder Fahrprofildaten");
+        }
+        pinStore().put("_drive_profile:" + powerAddress + ":" + profile,
+                android.util.Base64.encodeToString(settings, android.util.Base64.NO_WRAP));
+    }
+
+    public synchronized byte[] loadDriveProfile(String powerAddress, int profile) {
+        if (powerAddress == null || profile < 2 || profile > 5) {
+            throw new IllegalArgumentException("Ungültige Geräteadresse oder Fahrprofil");
+        }
+        String value = pinStore().get("_drive_profile:" + powerAddress + ":" + profile);
+        if (value == null) return null;
+        try {
+            byte[] settings = android.util.Base64.decode(value, android.util.Base64.NO_WRAP);
+            if (settings.length != 11) throw new IllegalStateException("Gespeichertes Fahrprofil ist beschädigt");
+            return settings;
+        } catch (IllegalArgumentException e) {
+            throw new IllegalStateException("Gespeichertes Fahrprofil ist beschädigt", e);
+        }
+    }
+
     /**
      * Persist the AES key for a given MAC address.
      */

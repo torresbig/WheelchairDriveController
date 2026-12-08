@@ -64,9 +64,9 @@
     <string name="active_suffix">%1$s (aktiv)</string>
     <string name="driving_profile">Fahrprofil</string>
     <string name="profile_switch_unavailable">Profilwechsel nicht verfügbar</string>
-    <string name="profile_missing_settings">Der vollständige Parametersatz des gewählten Profils wurde während dieser Verbindung nicht gelesen. Zum Schutz bestehender Einstellungen wird nichts an den Antrieb gesendet.</string>
+    <string name="profile_missing_settings">Für dieses Profil sind noch keine vollständigen Fahrwerte gespeichert. Zum Schutz bestehender Einstellungen wird nichts an den Antrieb gesendet.</string>
     <string name="profile_switch_question">Fahrprofil wechseln?</string>
-    <string name="profile_switch_warning">Der während dieser Verbindung gelesene Parametersatz wird wiederhergestellt. Der Wechsel ist nur im bestätigten Standby möglich und wird anschließend vollständig zurückgelesen. Eine abweichende Höchstgeschwindigkeit verhindert den Wechsel. Neue Profilfunktionen nur am gesicherten Werkstattaufbau testen.</string>
+    <string name="profile_switch_warning">Die für diesen SMOOV gespeicherten Fahrwerte werden wiederhergestellt. Änderungen durch eine andere App werden dabei möglicherweise überschrieben. Der Wechsel ist nur im bestätigten Standby möglich und wird anschließend vollständig zurückgelesen. Eine abweichende Höchstgeschwindigkeit verhindert den Wechsel. Neue Profilfunktionen nur am gesicherten Werkstattaufbau testen.</string>
     <string name="profile_switch">Profil wechseln</string>
     <string name="unit_save_error">Einheit konnte nicht gespeichert werden</string>
     <string name="pin_enter">PIN eingeben</string>

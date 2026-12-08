@@ -38,19 +38,26 @@ German and English can be selected in app settings. Changing language recreates
 the screen and disconnects the device after confirmation; some technical
 messages remain in German. Profile data is refreshed approximately once per
 minute in the foreground and marked stale when no fresh reading arrives.
-Profile switching requires confirmed standby and a complete, validated target
-snapshot read during the current F6 connection, with the same maximum speed as
-the current profile. Snapshots are cleared on disconnection. Because the app
-can read only the active profile, other profiles normally cannot be selected
-until they have been observed as active during that connection. After a write,
-the app verifies the profile and all parameters; on failure the device state
-may need checking.
+Complete validated profile parameters read from the drive are saved separately
+for each SMOOV and profile in the PIN-protected encrypted vault, and restored
+when reconnecting. Switching requires confirmed standby, a saved target
+snapshot and the same maximum speed as the current profile. The app can only
+read the active profile; a profile that has never been observed remains
+unavailable. The saved parameters may overwrite subsequent changes made by
+another app, so the switch requires confirmation. After a write, the app verifies
+the profile and all parameters; on failure the device state may need checking.
 
 The new cockpit, setup, language and settings have not been tested on the device.
 Test only with the drive secured off the wheelchair and accessible
 physical shutdown paths. The short stop is not an emergency stop.
 
 ## Build and test
+
+Open `SmoovController_app/` as an existing project in Android Studio and let
+Gradle sync. If the copied project contains a `local.properties` file with an
+SDK path from another computer, delete that file in the copy and configure the
+local Android SDK in Android Studio; the file is machine-specific. Use the
+project's Gradle wrapper.
 
 From `SmoovController_app/`:
 

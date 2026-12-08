@@ -221,6 +221,8 @@ public class SmoovBleControllerQueueTest {
         when(keyStore.loadKey("PU:" + address)).thenReturn(puKey.clone());
         when(keyStore.isPinConfigured()).thenReturn(true);
         when(keyStore.loadControlAddress(address)).thenReturn("02:00:00:00:00:02");
+        byte[] profile = {40, 4, 87, 38, 22, 45, 16, 0, 50, 0, 85};
+        when(keyStore.loadDriveProfile(address, 3)).thenReturn(profile);
         BluetoothAdapter adapter = mock(BluetoothAdapter.class);
         BluetoothDevice device = mock(BluetoothDevice.class);
         when(adapter.isEnabled()).thenReturn(true);
@@ -237,6 +239,8 @@ public class SmoovBleControllerQueueTest {
         assertArrayEquals(key, (byte[]) get("controlProbeKey"));
         assertTrue(controller.hasControlUnitKey());
         assertTrue(controller.hasControlEndpointAddress());
+        assertTrue(controller.hasDriveProfileSnapshot(3));
+        assertFalse(controller.hasDriveProfileSnapshot(2));
 
         set("puConnected", true);
         set("puAesConfirmed", true);
@@ -1387,6 +1391,20 @@ public class SmoovBleControllerQueueTest {
         assertEquals(Arrays.asList(true), results);
         controller.disconnect();
         assertFalse(controller.hasDriveProfileSnapshot(3));
+    }
+
+    @Test
+    public void verifiedActiveProfileIsSavedForItsPowerUnit() throws Exception {
+        SmoovKeyStore store = mock(SmoovKeyStore.class);
+        when(store.isPinConfigured()).thenReturn(true);
+        set("keyStore", store);
+        set("puAddress", "device-a");
+        byte[] settings = {40, 4, 87, 38, 22, 45, 16, 0, 50, 0, 85};
+        assertTrue(controller.readDriveSettings());
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, settings);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        verify(store).saveDriveProfile(eq("device-a"), eq(3), eq(settings));
     }
 
     @Test
