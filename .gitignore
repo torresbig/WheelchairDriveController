@@ -1,0 +1,35 @@
+# Android/IDE local state and generated output
+**/.gradle/
+**/.idea/
+**/.kotlin/
+**/build/
+**/local.properties
+**/gradle-daemon-jvm.properties
+**/smoov.properties
+*.iml
+*.class
+
+# Local Python environments and generated files
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+
+# Private project notes, captures, downloaded/vendor material, and analysis output
+m5squared/
+SETUP.md
+PROTOCOL.md
+HISTORY.md
+MITSCHNITT_MAPPING.md
+CLAUDE.md*
+data/
+apk_analysis/
+out/
+.vscode/
+
+# Local analysis helpers contain device-specific material; keep them out of Git
+/proto/
+/src/
+qr_to_key.py
+extract_f2*.py
+SmoovController_app/implementation_plan.artifact.md
