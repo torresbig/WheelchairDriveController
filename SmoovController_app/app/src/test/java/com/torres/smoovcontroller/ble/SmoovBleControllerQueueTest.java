@@ -1212,7 +1212,8 @@ public class SmoovBleControllerQueueTest {
             }
         });
         assertFalse(controller.writeActiveDriveSettings(3, 55, null, null));
-        assertTrue(controller.writeActiveDriveSettings(3, null, 10, null, 50));
+        assertTrue(controller.writeActiveDriveSettings(3, null, 10, null, 50,
+                SmoovDriveSettings.PerformanceMode.SOFT));
         byte[] before = {40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50};
         dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
         dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
@@ -1221,11 +1222,11 @@ public class SmoovBleControllerQueueTest {
         ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
         verify(encryptor, times(4)).encryptPacket(packets.capture());
         assertArrayEquals(new byte[]{1, (byte) tid, 5, 1, 1, 0x50,
-                0, 40, 16, 0, 38, 22, 50, 16, 0, 100, 0, 50}, packets.getAllValues().get(3));
+                0, 40, 16, 0, 43, 27, 50, 12, 0, 100, 0, 50}, packets.getAllValues().get(3));
         dispatchDriveSetting(tid, 0xff, new byte[]{0});
         dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
         dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52,
-                new byte[]{40, 16, 0, 38, 22, 50, 16, 0, 100, 0, 50});
+                new byte[]{40, 16, 0, 43, 27, 50, 12, 0, 100, 0, 50});
         dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
         assertEquals(Arrays.asList(true), results);
 

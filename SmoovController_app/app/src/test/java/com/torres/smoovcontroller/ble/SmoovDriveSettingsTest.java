@@ -39,13 +39,33 @@ public class SmoovDriveSettingsTest {
         SmoovDriveSettings settings = new SmoovDriveSettings(
                 new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50});
         assertEquals(45, settings.getCutoffAngle());
-        assertArrayEquals(new byte[]{0, 40, 16, 0, 38, 22, 55, 16, 0, 50, 0, 50},
-                settings.toMyWritePayload(null, null, null, 55));
+        assertArrayEquals(new byte[]{0, 40, 16, 0, 48, 32, 55, 17, 0, 50, 0, 50},
+                settings.toMyWritePayload(null, null, null, 55, SmoovDriveSettings.PerformanceMode.SOFT));
     }
 
     @Test(expected = IllegalArgumentException.class)
     public void rejectsUnknownCutoffAngle() {
         SmoovDriveSettings.validateMyChanges(null, null, null, 51);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void cutoffRequiresKnownPerformanceMode() {
+        new SmoovDriveSettings(new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50})
+                .toMyWritePayload(null, null, null, 50);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void unsupportedSportCombinationIsNotWritten() {
+        new SmoovDriveSettings(new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50})
+                .toMyWritePayload(null, null, null, 50, SmoovDriveSettings.PerformanceMode.SPORT);
+    }
+
+    @Test
+    public void sportPerformanceUsesCurrentAngleAndSpeed() {
+        SmoovDriveSettings settings = new SmoovDriveSettings(
+                new byte[]{40, 7, (byte) 0x98, 38, 22, 50, 16, 0, 50, 0, 50});
+        assertArrayEquals(new byte[]{0, 40, 7, (byte) 0x98, 43, 27, 50, 6, 0, 50, 0, 50},
+                settings.toMyWritePayload(null, null, null, null, SmoovDriveSettings.PerformanceMode.SPORT));
     }
 
     @Test(expected = IllegalArgumentException.class)

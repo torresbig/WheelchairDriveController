@@ -1204,7 +1204,7 @@ class MainActivity : AppCompatActivity() {
                 if (performanceMode != null || selected[3]?.let { it >= 50 } == true) {
                     AlertDialog.Builder(this)
                         .setTitle("Fahrverhalten ändert sich")
-                        .setMessage("Ein hoher Abschaltwinkel verändert die Kurvendynamik. " +
+                        .setMessage("Performance und Abschaltwinkel verändern die Kurvendynamik. " +
                             "Nur am gesicherten Werkstattaufbau prüfen; der Kurzstopp ist kein Not-Aus.")
                         .setNegativeButton("Abbrechen", null)
                         .setPositiveButton("Änderung senden") { _, _ -> send() }

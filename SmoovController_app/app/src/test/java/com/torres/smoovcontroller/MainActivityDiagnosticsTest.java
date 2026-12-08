@@ -25,6 +25,7 @@ import android.widget.Button;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.EditText;
+import android.widget.Spinner;
 import androidx.appcompat.app.AlertDialog;
 
 import org.junit.Test;
@@ -93,7 +94,8 @@ public class MainActivityDiagnosticsTest {
         first.setText("8");
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         verify(controller).writeActiveDriveSettings(eq(3), org.mockito.ArgumentMatchers.isNull(),
-                eq(8), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull());
+                eq(8), org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(),
+                org.mockito.ArgumentMatchers.isNull());
         controllerField.set(activity, original);
         lifecycle.destroy();
     }
@@ -123,10 +125,12 @@ public class MainActivityDiagnosticsTest {
         EditText first = firstEditText(dialog.getWindow().getDecorView());
         EditText cutoff = (EditText) ((ViewGroup) first.getParent()).getChildAt(3);
         cutoff.setText("50");
+        ((Spinner) ((ViewGroup) first.getParent()).getChildAt(4)).setSelection(1);
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         verify(controller, never()).writeActiveDriveSettings(anyInt(), org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), eq(50));
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), eq(50),
+                eq(SmoovDriveSettings.PerformanceMode.SOFT));
         AlertDialog warning = (AlertDialog) ShadowDialog.getLatestDialog();
         assertNotSame(dialog, warning);
         assertTrue(((TextView) warning.findViewById(android.R.id.message)).getText()
@@ -134,7 +138,8 @@ public class MainActivityDiagnosticsTest {
         warning.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         shadowOf(Looper.getMainLooper()).idle();
         verify(controller).writeActiveDriveSettings(eq(3), org.mockito.ArgumentMatchers.isNull(),
-                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), eq(50));
+                org.mockito.ArgumentMatchers.isNull(), org.mockito.ArgumentMatchers.isNull(), eq(50),
+                eq(SmoovDriveSettings.PerformanceMode.SOFT));
         controllerField.set(activity, original);
         lifecycle.destroy();
     }
