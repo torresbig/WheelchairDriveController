@@ -18,7 +18,6 @@ import android.os.Process;
 import android.os.SystemClock;
 import android.util.Log;
 
-import com.torres.smoovcontroller.BuildConfig;
 import com.torres.smoovcontroller.crypto.SmoovDecryptor;
 import com.torres.smoovcontroller.crypto.SmoovEncryptor;
 import com.torres.smoovcontroller.crypto.SmoovKeyDerivation;
@@ -44,8 +43,6 @@ public class SmoovBleController {
     public static final UUID NOTIFY_CHAR_UUID = UUID.fromString("49535343-1E4D-4BD9-BA61-23C647249616");
     public static final UUID CCCD_UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
-    public static final String MAC_DEVICE = BuildConfig.SMOOV_POWER_UNIT_MAC;
-    public static final String MAC_CONTROL_ENDPOINT = BuildConfig.SMOOV_CONTROL_UNIT_MAC;
 
     /** Status callback interface for monitoring controller events. */
     public interface StatusCallback {
@@ -66,6 +63,11 @@ public class SmoovBleController {
         default void onDriveSettingsReadStarted() {}
         default void onDriveSettingsRead(int profile, SmoovDriveSettings settings) {}
         default void onDriveSettingsReadFailed(String message) {}
+        default void onMySettingsWriteFinished(boolean success, String message) {}
+        default void onDeviceSettingRead(DeviceSetting setting, byte[] value) {}
+        default void onDeviceSettingWriteFinished(DeviceSetting setting, boolean success, String message) {}
+        default void onDeviceSettingError(DeviceSetting setting, String message) {}
+        default void onTailLightStateChanged(int state, boolean pending) {}
         default void onVersionInfo(String puSw, String cuSw, String hw) {}
         default void onNotification(byte[] sppData) {}
     }
@@ -76,6 +78,7 @@ public class SmoovBleController {
             return;
         }
         int direction = pendingWakeSpeedDirection;
+        boolean repeatedSpeed = pendingWakeSpeedRepeated;
         clearPendingWakeSpeedStep();
         if (direction == 0) {
             notifyDiagnostic("32 aktiver Modus nach Aufwecken bestätigt");
@@ -87,7 +90,8 @@ public class SmoovBleController {
             return;
         }
         byte[] speed = SmoovPacketBuilder.forControlUnit().buildWriteRemoteSpeed32((byte) direction);
-        if (queueCommandForSession(speed)) {
+        if (queueCommandForSession(speed, SmoovControlUnitSession.SPEED_ACK_GAP_MS,
+                repeatedSpeed)) {
             notifyDiagnostic("32 aktiver Modus bestätigt; genau ein angeforderter Speed-Schritt eingereiht");
         } else {
             notifyError("Aktiver Modus bestätigt, aber der angeforderte Speed-Schritt konnte nicht eingereiht werden");
@@ -102,6 +106,8 @@ public class SmoovBleController {
             boolean speedWasPending = pendingWakeSpeedDirection != 0;
             wakeConfirmationPending = false;
             pendingWakeSpeedDirection = 0;
+            pendingWakeSpeedRepeated = false;
+            pendingWakeSpeedRepeated = false;
             notifyError(speedWasPending
                     ? "Aufwecken nicht als aktiv bestätigt; der Speed-Schritt wurde nicht gesendet"
                     : "Aufwecken nicht als aktiv bestätigt");
@@ -174,11 +180,11 @@ public class SmoovBleController {
     private BluetoothGattCharacteristic puNotifyChar;
     private BluetoothDevice puDevice;
     private String puAddress;
-    private boolean puConnected = false;
+    private volatile boolean puConnected = false;
     private boolean puGattReady = false;
     private boolean puPaired = false;
     private boolean puAesActive = false;
-    private boolean puAesConfirmed = false;
+    private volatile boolean puAesConfirmed = false;
     private byte puLightEncryptKey = 0;
     private int puMtu = 23;
     private boolean puMtuPending = false;
@@ -245,6 +251,7 @@ public class SmoovBleController {
     private volatile SmoovControlUnitSession controlSession;
     private int pendingWakeSpeedDirection;
     private boolean wakeConfirmationPending;
+    private boolean pendingWakeSpeedRepeated;
     private Runnable wakeConfirmationTimeout;
     private BluetoothGatt manualControlDisconnectGatt;
     private int postDisconnectErrorTid = -1;
@@ -262,13 +269,57 @@ public class SmoovBleController {
     private final Runnable speedPoll = this::requestCurrentSpeed;
     private final Runnable speedTimeout = () -> stopSpeedMonitoringWithMessage(
             "Keine passende Antwort auf die Geschwindigkeitsabfrage");
-    private enum DriveSettingsReadStage { IDLE, PROFILE, PARAMETERS, VERIFY_PROFILE }
+    private enum DriveSettingsReadStage { IDLE, PROFILE, PARAMETERS, VERIFY_PROFILE, WRITE_MY }
     private DriveSettingsReadStage driveSettingsReadStage = DriveSettingsReadStage.IDLE;
     private int driveSettingsReadTid = -1;
+    private enum MyWriteStage { IDLE, READ_BEFORE, VERIFY_AFTER }
+    private MyWriteStage myWriteStage = MyWriteStage.IDLE;
+    private Integer mySupport;
+    private Integer myStep;
+    private Integer myCutoffAngle;
+    private Integer myRamp;
+    private int myTargetProfile = -1;
+    private byte[] expectedMySettings;
+    private volatile SettingWriteGuard myWriteGuard;
+    private int ledState = -1;
+    private int ledRequestTid = -1;
+    private int expectedLedState = -1;
+    private boolean ledWritePending;
+    private volatile SettingWriteGuard ledWriteGuard;
+    private final Runnable ledTimeout = () -> failLedRequest("Licht: keine passende Antwort");
     private int driveSettingsProfile = -1;
     private SmoovDriveSettings pendingDriveSettings;
     private final Runnable driveSettingsReadTimeout = () -> failDriveSettingsRead(
-            "Fahrparameter: keine passende Antwort innerhalb des Zeitlimits");
+            driveSettingsReadStage == DriveSettingsReadStage.WRITE_MY
+                    ? "Fahrparameter: Zeitlimit überschritten; bereits gestarteter Write kann noch wirken, Gerätezustand prüfen"
+                    : "Fahrparameter: keine passende Antwort innerhalb des Zeitlimits");
+    public enum DeviceSetting {
+        BUZZER(2, 0x21, 0x22, 0x20, 1),
+        MOUNTING_SIDE(1, 0x71, 0x72, 0x70, 1),
+        INACTIVITY_TIMES(1, 0x81, 0x82, 0x80, 4);
+
+        final byte service, read, response, write;
+        final int length;
+        DeviceSetting(int service, int read, int response, int write, int length) {
+            this.service = (byte) service;
+            this.read = (byte) read;
+            this.response = (byte) response;
+            this.write = (byte) write;
+            this.length = length;
+        }
+    }
+    private enum DeviceSettingStage { IDLE, READ, READ_BEFORE_WRITE, WRITE, VERIFY }
+    private DeviceSettingStage deviceSettingStage = DeviceSettingStage.IDLE;
+    private DeviceSetting deviceSetting;
+    private int deviceSettingTid = -1;
+    private Integer deviceSettingFirst;
+    private Integer deviceSettingSecond;
+    private byte[] deviceSettingExpected;
+    private volatile SettingWriteGuard deviceSettingWriteGuard;
+    private final Runnable deviceSettingTimeout = () -> failDeviceSetting(
+            deviceSettingStage == DeviceSettingStage.WRITE
+                    ? "Geräteeinstellung: Zeitlimit überschritten; bereits gestarteter Write kann noch wirken"
+                    : "Geräteeinstellung: Zeitlimit überschritten");
     private final Runnable controlSessionTick = this::runControlSessionTick;
     private long lastControlSessionDiagnosticCycle = -1;
     private final SmoovDriveCommandTracker driveCommandTracker = new SmoovDriveCommandTracker();
@@ -286,7 +337,7 @@ public class SmoovBleController {
 
     private boolean autoReconnectEnabled = true;
 
-    private String storedQrCode;
+    private byte[] powerUnitKey;
     private volatile String lastPuRequestSummary;
     private volatile int lastPuRequestTelegramId = -1;
 
@@ -301,6 +352,61 @@ public class SmoovBleController {
         void onComplete(int status);
     }
 
+    private final class SettingWriteGuard {
+        private final boolean led;
+        private final SmoovControlUnitSession session = controlSession;
+        private final long modeRevision = session == null ? -1 : session.getModeRevision();
+        private long deadline;
+        private final boolean mySettings;
+        private boolean active = true;
+
+        SettingWriteGuard(boolean mySettings) {
+            this.mySettings = mySettings;
+            this.led = false;
+        }
+
+        SettingWriteGuard() {
+            this.mySettings = false;
+            this.led = true;
+        }
+
+        private void reject(String message) {
+            mainHandler.post(() -> {
+                if (led && ledWriteGuard == this) {
+                    failLedRequest(message);
+                } else if (mySettings && myWriteGuard == this) {
+                    failDriveSettingsRead(message);
+                } else if (!led && !mySettings && deviceSettingWriteGuard == this) {
+                    failDeviceSetting(message);
+                }
+            });
+        }
+
+        synchronized void cancel() {
+            active = false;
+        }
+
+        synchronized void arm() {
+            deadline = SystemClock.elapsedRealtime() + DRIVE_RESPONSE_TIMEOUT_MS;
+        }
+
+        synchronized int start(PendingBleWrite write) {
+            if (!active || SystemClock.elapsedRealtime() >= deadline ||
+                    !puConnected || !puAesConfirmed || write.gatt != puGatt ||
+                    (!led && (session == null || controlSession != session ||
+                            !session.isStandby() || session.getModeRevision() != modeRevision))) {
+                reject(led ? "LED-Änderung vor GATT-Start verworfen; Verbindung oder Zeitlimit prüfen"
+                        : "Einstellungsänderung vor GATT-Start verworfen; Standby oder Zeitlimit prüfen");
+                return -1;
+            }
+            write.characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            write.characteristic.setValue(write.value);
+            boolean started = write.gatt.writeCharacteristic(write.characteristic);
+            if (!started) reject("Einstellungsänderung konnte nicht gestartet werden");
+            return started ? 1 : 0;
+        }
+    }
+
     private static final class PendingBleWrite {
         final BluetoothGatt gatt;
         final BluetoothGattCharacteristic characteristic;
@@ -313,6 +419,7 @@ public class SmoovBleController {
         final SmoovControlUnitSession session;
         final SmoovDriveCommandTracker.Request driveRequest;
         final WriteCompletion completion;
+        final SettingWriteGuard settingGuard;
         Runnable watchdog;
 
         PendingBleWrite(BluetoothGatt gatt,
@@ -325,7 +432,8 @@ public class SmoovBleController {
                         boolean quiet,
                         SmoovControlUnitSession session,
                         SmoovDriveCommandTracker.Request driveRequest,
-                        WriteCompletion completion) {
+                        WriteCompletion completion,
+                        SettingWriteGuard settingGuard) {
             this.gatt = gatt;
             this.characteristic = characteristic;
             this.value = value;
@@ -337,6 +445,7 @@ public class SmoovBleController {
             this.session = session;
             this.driveRequest = driveRequest;
             this.completion = completion;
+            this.settingGuard = settingGuard;
         }
     }
 
@@ -373,8 +482,9 @@ public class SmoovBleController {
             notifyDiagnostic("PU-QR kann nach Beginn einer AES-Anfrage nicht geändert werden");
             throw new IllegalStateException("Disconnect before changing the active Power Unit QR code");
         }
-        this.storedQrCode = qrCode;
         byte[] key = SmoovKeyDerivation.qrToKey(qrCode);
+        if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
+        powerUnitKey = key.clone();
         this.puEncryptor = new SmoovEncryptor(key);
         this.puDecryptor = new SmoovDecryptor(key);
         notifyDiagnostic("PU-QR übernommen; Schlüssel lokal abgeleitet (QR/Schlüssel verborgen)");
@@ -385,6 +495,10 @@ public class SmoovBleController {
 
     public void setStatusCallback(StatusCallback callback) {
         this.statusCallback = callback;
+    }
+
+    public SmoovKeyStore getKeyStore() {
+        return keyStore;
     }
 
     public void setAutoReconnect(boolean enabled) {
@@ -455,9 +569,18 @@ public class SmoovBleController {
         controlProbeCompleted = false;
         try {
             controlProbeKey = keyStore.loadKey("CU:" + puAddress);
+            if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
+            powerUnitKey = keyStore.loadKey("PU:" + puAddress);
+            String savedControlAddress = keyStore.isPinConfigured()
+                    ? keyStore.loadControlAddress(puAddress) : null;
+            cuAddress = savedControlAddress == null ? null : normalizeMacAddress(savedControlAddress);
+            if (savedControlAddress != null && cuAddress == null) {
+                throw new IllegalStateException("Gespeicherte Bedieneinheit-Adresse ist ungültig");
+            }
         } catch (RuntimeException e) {
-            Log.e(TAG, "Failed to read stored control-unit key for " + redactAddress(puAddress), e);
-            notifyError("Gespeicherter Bedieneinheit-Key konnte nicht gelesen werden; bitte bei Bedarf QR erneut scannen");
+            Log.e(TAG, "Failed to read stored keys for " + redactAddress(puAddress), e);
+            notifyError("Gespeicherte Schlüssel konnten nicht gelesen werden");
+            return false;
         }
         cancelPostDisconnectErrorRead("F6 wird neu verbunden");
         packetBuilder.resetTelegramId();
@@ -723,6 +846,21 @@ public class SmoovBleController {
         controlProbeTimeout = null;
         controlProbeStage = ControlProbeStage.DONE;
         controlProbeCompleted = true;
+        if (puAddress != null && cuAddress != null) {
+            try {
+                if (keyStore.isPinConfigured()) {
+                    if (keyStore.loadKey("PU:" + puAddress) == null ||
+                            keyStore.loadKey("CU:" + puAddress) == null) {
+                        throw new IllegalStateException("Confirmed keys are not stored");
+                    }
+                    keyStore.saveControlAddress(puAddress, cuAddress);
+                    keyStore.saveDeviceAddress(puAddress);
+                }
+            } catch (RuntimeException e) {
+                Log.e(TAG, "Failed to persist confirmed device addresses", e);
+                notifyError("Verbindung bestätigt, aber Geräteadressen konnten nicht sicher gespeichert werden");
+            }
+        }
         notifyDiagnostic("32 korreliertes ACK auf GATT-Ebene bestätigt; ACK-Inhalt verborgen");
         notifyWorkflowStatus("32 exakt passende CU-Key-verschlüsselte Antwort empfangen; ACK auf GATT-Ebene bestätigt. Pairing-Erfolg unbekannt.");
         startControlSession();
@@ -771,11 +909,20 @@ public class SmoovBleController {
             int telegramId = spp[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
             int serviceId = spp[SmoovProtocol.POS_SERVICE_ID] & 0xFF;
             int paramId = spp[SmoovProtocol.POS_PARAM_ID] & 0xFF;
+            SmoovDriveCommandTracker.Request speedRequest = null;
+            if (serviceId == (SmoovProtocol.SERVICE_ID_DRIVE_CTRL & 0xFF)
+                    && paramId == (SmoovProtocol.PID_REMOTE_SPEED_STEP & 0xFF)) {
+                speedRequest = driveCommandTracker.findSpeed(telegramId);
+                if (speedRequest == null) {
+                    notifyError("32 Speed-Schritt kann nicht mehr verfolgt werden");
+                    return false;
+                }
+            }
             return enqueueWrite(cuGatt, cuWriteChar, puEncryptor.encryptPacket(spp),
                     label + " TID=0x" + String.format("%02X", telegramId)
                             + " SID=0x" + String.format("%02X", serviceId)
                             + " PID=0x" + String.format("%02X", paramId),
-                    telegramId, serviceId, paramId, true);
+                    telegramId, serviceId, paramId, true, null, speedRequest);
         } catch (RuntimeException e) {
             Log.e(TAG, "32 session packet encryption failed", e);
             return false;
@@ -908,14 +1055,31 @@ public class SmoovBleController {
         openControlEndpointGatt(key);
     }
 
+    public boolean setControlEndpointAddress(String address) {
+        String normalized = normalizeMacAddress(address);
+        if (normalized == null) {
+            notifyError("Ungültige Bedieneinheit-Adresse");
+            return false;
+        }
+        if (!isAesCommunicationReady() || puAddress == null || cuGatt != null) {
+            notifyError("Antrieb verbinden und vorhandene Bedieneinheit-Sitzung beenden");
+            return false;
+        }
+        cuAddress = normalized;
+        return true;
+    }
+
+    public boolean hasControlEndpointAddress() {
+        return cuAddress != null;
+    }
+
     private void openControlEndpointGatt(byte[] key) {
-        if (MAC_CONTROL_ENDPOINT.isEmpty()) {
+        if (cuAddress == null) {
             if (key != null) Arrays.fill(key, (byte) 0);
-            notifyError("32-MAC nicht konfiguriert; smoov.properties erforderlich");
+            notifyError("Bedieneinheit-Adresse fehlt; bitte Bluetooth-Suche starten");
             return;
         }
         controlProbeKey = key;
-        cuAddress = MAC_CONTROL_ENDPOINT;
         notifyDiagnostic("Diagnose-Verbindungsversuch zu " + redactAddress(cuAddress)
                 + "; keine Schlüssel- oder Anwendungsbefehle");
         notifyWorkflowStatus("Verbinde zu 32 für GATT-Diagnose. Pairing und Authentifizierung sind nicht bestätigt.");
@@ -929,6 +1093,8 @@ public class SmoovBleController {
     }
 
     public void disconnect() {
+        invalidateLedState();
+        failDeviceSetting("F6 getrennt");
         stopSpeedMonitoringWithMessage("F6 getrennt");
         failDriveSettingsRead("F6 getrennt, Fahrparameter-Abfrage abgebrochen");
         manualControlDisconnectGatt = null;
@@ -971,6 +1137,10 @@ public class SmoovBleController {
         puGattReady = false;
         puPaired = false;
         puAesActive = false;
+        if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
+        powerUnitKey = null;
+        puEncryptor = null;
+        puDecryptor = null;
         puWriteChar = null;
         puNotifyChar = null;
         pairingPhase = PairingPhase.NONE;
@@ -1054,6 +1224,10 @@ public class SmoovBleController {
     }
 
     public boolean stepSpeed32(int direction, boolean autoWake) {
+        return stepSpeed32(direction, autoWake, false);
+    }
+
+    public boolean stepSpeed32(int direction, boolean autoWake, boolean repeatedSpeed) {
         if (!isControlUnitReadyForCommands()) {
             notifyError("Speed-Schritt an 32 nicht gesendet: 32-Sitzung nicht aktiv");
             return false;
@@ -1066,9 +1240,15 @@ public class SmoovBleController {
             notifyError("Speed-Schritt nicht gesendet: Aufwecken wird noch bestätigt");
             return false;
         }
+        if (repeatedSpeed && controlSession.hasQueuedSpeedCommand()) return true;
+        if (!controlSession.canQueueSpeedCommand()) {
+            notifyError("Speed-Schritt nicht eingereiht: zu viele wartende Speed-Schritte");
+            return false;
+        }
         SmoovPacketBuilder cuBuilder = SmoovPacketBuilder.forControlUnit();
         if (autoWake && isControlUnitInStandby()) {
             pendingWakeSpeedDirection = direction;
+            pendingWakeSpeedRepeated = repeatedSpeed;
             wakeConfirmationPending = true;
             if (!queueCommandForSession(cuBuilder.buildWriteControlUnitMode32(
                     SmoovProtocol.CONTROL_UNIT_MODE_ON))) {
@@ -1080,7 +1260,28 @@ public class SmoovBleController {
             return true;
         }
         byte[] packet = cuBuilder.buildWriteRemoteSpeed32((byte) direction);
-        return queueCommandForSession(packet);
+        return queueCommandForSession(packet, SmoovControlUnitSession.SPEED_ACK_GAP_MS,
+                repeatedSpeed);
+    }
+
+    public void cancelQueuedSpeedSteps(boolean repeatedOnly) {
+        SmoovControlUnitSession session = controlSession;
+        if (session == null) return;
+        for (int telegramId : session.cancelQueuedSpeedCommands(repeatedOnly)) {
+            driveCommandTracker.cancelQueuedSpeed(telegramId);
+        }
+        synchronized (writeLock) {
+            int telegramId = session.pendingSpeedTelegramId(repeatedOnly);
+            SmoovDriveCommandTracker.Request request = driveCommandTracker.findSpeed(telegramId);
+            if (telegramId >= 0 && request != null && !request.gattStarted) {
+                driveCommandTracker.cancelQueuedSpeed(telegramId);
+                session.cancelPendingSpeedCommand(SystemClock.elapsedRealtime());
+            }
+        }
+        if (!repeatedOnly || pendingWakeSpeedRepeated) {
+            pendingWakeSpeedDirection = 0;
+            pendingWakeSpeedRepeated = false;
+        }
     }
 
     public boolean wakeControlUnit32() {
@@ -1113,6 +1314,14 @@ public class SmoovBleController {
             notifyError("Stopp an 32 nicht gesendet: 32-Sitzung nicht aktiv");
             return false;
         }
+        cancelQueuedSpeedSteps(false);
+        java.util.List<Integer> cancelledWake = controlSession.cancelQueuedWakeCommands();
+        for (int telegramId : cancelledWake) driveCommandTracker.cancelQueuedWake(telegramId);
+        if (!cancelledWake.isEmpty()) {
+            clearPendingWakeSpeedStep();
+            notifyDiagnostic("32: Wartendes Aufwecken wegen Stopp verworfen");
+            notifyReadinessChanged();
+        }
         SmoovPacketBuilder cuBuilder = SmoovPacketBuilder.forControlUnit();
         byte[] variantA = SmoovPacketBuilder.F2_PAYLOAD_VARIANT_A;
         byte[] variantB = SmoovPacketBuilder.F2_PAYLOAD_VARIANT_B;
@@ -1143,6 +1352,193 @@ public class SmoovBleController {
             return false;
         }
         return sendEncryptedDeviceCommand(packetBuilder.buildReadSoc());
+    }
+
+    public boolean readTailLight() {
+        if (!isAesCommunicationReady() || ledRequestTid != -1) {
+            notifyError("Lichtabfrage momentan nicht verfügbar");
+            return false;
+        }
+        return queueLedRead();
+    }
+
+    public boolean setTailLight(boolean enabled) {
+        return setLedBit(4, enabled);
+    }
+
+    public boolean setChargingLeds(boolean enabled) {
+        return setLedBit(1, enabled);
+    }
+
+    private boolean setLedBit(int mask, boolean enabled) {
+        if (!isAesCommunicationReady() || ledState < 0 || ledRequestTid != -1) {
+            notifyError("LEDs können ohne aktuellen LED-Zustand nicht geändert werden");
+            return false;
+        }
+        expectedLedState = enabled ? ledState | mask : ledState & ~mask;
+        byte[] request = packetBuilder.buildPacket((byte) 3, (byte) 0x10,
+                new byte[]{(byte) expectedLedState});
+        ledRequestTid = request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
+        ledWritePending = true;
+        ledWriteGuard = new SettingWriteGuard();
+        ledWriteGuard.arm();
+        notifyLedState();
+        if (!sendEncryptedDeviceCommand(request, null, ledWriteGuard)) {
+            failLedRequest("Lichtänderung konnte nicht eingereiht werden");
+            return false;
+        }
+        mainHandler.postDelayed(ledTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+        return true;
+    }
+
+    private boolean queueLedRead() {
+        byte[] request = packetBuilder.buildPacket((byte) 3, (byte) 0x11, null);
+        ledRequestTid = request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
+        ledWritePending = false;
+        notifyLedState();
+        if (!sendEncryptedDeviceCommand(request)) {
+            failLedRequest("Lichtabfrage konnte nicht eingereiht werden");
+            return false;
+        }
+        mainHandler.postDelayed(ledTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+        return true;
+    }
+
+    private void notifyLedState() {
+        if (statusCallback != null) statusCallback.onTailLightStateChanged(ledState, ledRequestTid != -1);
+    }
+
+    private void invalidateLedState() {
+        if (ledWriteGuard != null) ledWriteGuard.cancel();
+        ledWriteGuard = null;
+        mainHandler.removeCallbacks(ledTimeout);
+        ledRequestTid = -1;
+        ledState = -1;
+        expectedLedState = -1;
+        ledWritePending = false;
+        notifyLedState();
+    }
+
+    private void failLedRequest(String message) {
+        invalidateLedState();
+        notifyError(message);
+    }
+
+    public boolean readDeviceSetting(DeviceSetting setting) {
+        return startDeviceSetting(setting, null, null, false);
+    }
+
+    public boolean writeDeviceSetting(DeviceSetting setting, Integer first, Integer second) {
+        if (setting == null || (first == null && second == null)
+                || (setting != DeviceSetting.INACTIVITY_TIMES &&
+                    (second != null || first == null || first < 0 || first > 1))
+                || (setting == DeviceSetting.INACTIVITY_TIMES &&
+                    ((first != null && (first < 60 || first > 480 || first % 60 != 0))
+                    || (second != null && second != 10 && second != 20 && second != 30
+                        && second != 45 && second != 60)))) {
+            notifyError("Ungültige Geräteeinstellung");
+            return false;
+        }
+        if (!isControlUnitInStandby()) {
+            notifyError("Geräteeinstellungen nur bei bestätigtem Standby ändern");
+            return false;
+        }
+        return startDeviceSetting(setting, first, second, true);
+    }
+
+    private boolean startDeviceSetting(DeviceSetting setting, Integer first, Integer second, boolean write) {
+        if (setting == null || !isAesCommunicationReady() || deviceSettingStage != DeviceSettingStage.IDLE) {
+            notifyError("Geräteeinstellung momentan nicht verfügbar");
+            return false;
+        }
+        deviceSetting = setting;
+        deviceSettingFirst = first;
+        deviceSettingSecond = second;
+        if (write) deviceSettingWriteGuard = new SettingWriteGuard(false);
+        return sendDeviceSettingRequest(write ? DeviceSettingStage.READ_BEFORE_WRITE : DeviceSettingStage.READ,
+                setting.read, null);
+    }
+
+    private boolean sendDeviceSettingRequest(DeviceSettingStage stage, byte parameter, byte[] payload) {
+        byte[] request = packetBuilder.buildPacket(deviceSetting.service, parameter, payload);
+        deviceSettingStage = stage;
+        deviceSettingTid = request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
+        if (stage == DeviceSettingStage.WRITE) deviceSettingWriteGuard.arm();
+        if (!sendEncryptedDeviceCommand(request, null,
+                stage == DeviceSettingStage.WRITE ? deviceSettingWriteGuard : null)) {
+            failDeviceSetting("Geräteeinstellung konnte nicht eingereiht werden");
+            return false;
+        }
+        mainHandler.removeCallbacks(deviceSettingTimeout);
+        mainHandler.postDelayed(deviceSettingTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+        return true;
+    }
+
+    private void clearDeviceSetting() {
+        if (deviceSettingWriteGuard != null) deviceSettingWriteGuard.cancel();
+        deviceSettingWriteGuard = null;
+        mainHandler.removeCallbacks(deviceSettingTimeout);
+        deviceSettingStage = DeviceSettingStage.IDLE;
+        deviceSettingTid = -1;
+        deviceSetting = null;
+        deviceSettingFirst = null;
+        deviceSettingSecond = null;
+        deviceSettingExpected = null;
+    }
+
+    private void failDeviceSetting(String message) {
+        if (deviceSettingStage == DeviceSettingStage.IDLE) return;
+        DeviceSetting setting = deviceSetting;
+        boolean writing = deviceSettingStage != DeviceSettingStage.READ;
+        clearDeviceSetting();
+        if (statusCallback != null) {
+            if (writing) statusCallback.onDeviceSettingWriteFinished(setting, false, message);
+            else statusCallback.onDeviceSettingError(setting, message);
+        }
+        notifyError(message);
+    }
+
+    private void handleDeviceSettingResponse(byte[] payload) {
+        if (payload.length != deviceSetting.length ||
+                (deviceSetting.length == 1 && (payload[0] & 0xff) > 1)) {
+            failDeviceSetting("Ungültige Antwort zur Geräteeinstellung");
+            return;
+        }
+        if (deviceSettingStage == DeviceSettingStage.READ_BEFORE_WRITE) {
+            if (!isControlUnitInStandby()) {
+                failDeviceSetting("Standby nicht mehr bestätigt; keine Änderung gesendet");
+                return;
+            }
+            byte[] updated = payload.clone();
+            if (deviceSetting == DeviceSetting.INACTIVITY_TIMES) {
+                if (deviceSettingFirst != null) {
+                    int seconds = deviceSettingFirst * 60;
+                    updated[0] = (byte) (seconds >>> 8);
+                    updated[1] = (byte) seconds;
+                }
+                if (deviceSettingSecond != null) {
+                    int seconds = deviceSettingSecond * 60;
+                    updated[2] = (byte) (seconds >>> 8);
+                    updated[3] = (byte) seconds;
+                }
+            } else {
+                updated[0] = deviceSettingFirst.byteValue();
+            }
+            deviceSettingExpected = updated.clone();
+            sendDeviceSettingRequest(DeviceSettingStage.WRITE, deviceSetting.write, updated);
+        } else if (deviceSettingStage == DeviceSettingStage.READ) {
+            DeviceSetting setting = deviceSetting;
+            byte[] value = payload.clone();
+            clearDeviceSetting();
+            if (statusCallback != null) statusCallback.onDeviceSettingRead(setting, value);
+        } else if (deviceSettingStage == DeviceSettingStage.VERIFY) {
+            DeviceSetting setting = deviceSetting;
+            boolean verified = Arrays.equals(payload, deviceSettingExpected);
+            clearDeviceSetting();
+            if (statusCallback != null) statusCallback.onDeviceSettingWriteFinished(setting, verified,
+                    verified ? "Geräteeinstellung bestätigt" : "Rücklesen stimmt nicht überein");
+            if (verified && statusCallback != null) statusCallback.onDeviceSettingRead(setting, payload.clone());
+        }
     }
 
     public boolean isSpeedMonitoring() {
@@ -1209,6 +1605,69 @@ public class SmoovBleController {
         return driveSettingsReadStage != DriveSettingsReadStage.IDLE;
     }
 
+    public boolean writeMyDriveSettings(Integer support, Integer step, Integer ramp) {
+        return writeActiveDriveSettings(5, support, step, ramp);
+    }
+
+    public boolean writeActiveDriveSettings(int profile, Integer support, Integer step, Integer ramp) {
+        return writeActiveDriveSettings(profile, support, step, ramp, null);
+    }
+
+    public boolean writeActiveDriveSettings(int profile, Integer support, Integer step, Integer ramp,
+                                            Integer cutoffAngle) {
+        if (profile < 2 || profile > 5 || (profile != 5 && support != null)) {
+            notifyError("Unzulässiges Fahrprofil oder Unterstützungswert");
+            return false;
+        }
+        if (support == null && step == null && ramp == null && cutoffAngle == null) {
+            notifyError("Keine Fahrparameter-Änderung ausgewählt");
+            return false;
+        }
+        if (!isControlUnitInStandby()) {
+            notifyError("Fahrparameter nur bei bestätigtem Standby ändern");
+            return false;
+        }
+        try {
+            SmoovDriveSettings.validateMyChanges(support, step, ramp, cutoffAngle);
+        } catch (IllegalArgumentException e) {
+            notifyError(e.getMessage());
+            return false;
+        }
+        if (!isAesCommunicationReady() || isDriveSettingsReadPending() || myWriteStage != MyWriteStage.IDLE) {
+            notifyError("Fahrparameter sind momentan nicht verfügbar");
+            return false;
+        }
+        mySupport = support;
+        myStep = step;
+        myRamp = ramp;
+        myCutoffAngle = cutoffAngle;
+        myTargetProfile = profile;
+        myWriteGuard = new SettingWriteGuard(true);
+        myWriteStage = MyWriteStage.READ_BEFORE;
+        if (!readDriveSettings()) {
+            clearMyWrite();
+            return false;
+        }
+        return true;
+    }
+
+    private void clearMyWrite() {
+        if (myWriteGuard != null) myWriteGuard.cancel();
+        myWriteGuard = null;
+        myWriteStage = MyWriteStage.IDLE;
+        mySupport = null;
+        myStep = null;
+        myRamp = null;
+        myCutoffAngle = null;
+        myTargetProfile = -1;
+        expectedMySettings = null;
+    }
+
+    private void finishMyWrite(boolean success, String message) {
+        clearMyWrite();
+        if (statusCallback != null) statusCallback.onMySettingsWriteFinished(success, message);
+    }
+
     private boolean sendDriveSettingsRead(DriveSettingsReadStage stage, byte parameter) {
         byte[] request = packetBuilder.buildPacket(SmoovProtocol.SERVICE_ID_DRIVE_CTRL, parameter, null);
         driveSettingsReadStage = stage;
@@ -1229,6 +1688,7 @@ public class SmoovBleController {
         driveSettingsReadTid = -1;
         driveSettingsProfile = -1;
         pendingDriveSettings = null;
+        if (myWriteStage != MyWriteStage.IDLE) finishMyWrite(false, message);
         if (statusCallback != null) statusCallback.onDriveSettingsReadFailed(message);
         notifyError(message);
     }
@@ -1260,6 +1720,37 @@ public class SmoovBleController {
             driveSettingsReadTid = -1;
             driveSettingsProfile = -1;
             pendingDriveSettings = null;
+            if (myWriteStage == MyWriteStage.READ_BEFORE) {
+                if (profile != myTargetProfile || !isControlUnitInStandby()) {
+                    finishMyWrite(false, "Fahrprofil hat sich geändert oder Standby ist nicht bestätigt; keine Änderung gesendet");
+                    return;
+                }
+                byte[] writePayload;
+                try {
+                    writePayload = settings.toMyWritePayload(mySupport, myStep, myRamp, myCutoffAngle);
+                } catch (IllegalArgumentException e) {
+                    finishMyWrite(false, e.getMessage());
+                    return;
+                }
+                expectedMySettings = Arrays.copyOfRange(writePayload, 1, writePayload.length);
+                byte[] request = packetBuilder.buildPacket(SmoovProtocol.SERVICE_ID_DRIVE_CTRL,
+                        (byte) 0x50, writePayload);
+                driveSettingsReadStage = DriveSettingsReadStage.WRITE_MY;
+                driveSettingsReadTid = request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
+                myWriteGuard.arm();
+                if (!sendEncryptedDeviceCommand(request, null, myWriteGuard)) {
+                    failDriveSettingsRead("Fahrparameter-Änderung konnte nicht eingereiht werden");
+                    return;
+                }
+                mainHandler.postDelayed(driveSettingsReadTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+                return;
+            }
+            if (myWriteStage == MyWriteStage.VERIFY_AFTER) {
+                boolean verified = profile == myTargetProfile && Arrays.equals(expectedMySettings, settings.toReadPayload());
+                finishMyWrite(verified, verified ? "Fahrparameter zurückgelesen"
+                        : "Fahrparameter-Rücklesen stimmt nicht überein; Gerätezustand prüfen");
+                if (!verified) return;
+            }
             if (statusCallback != null) statusCallback.onDriveSettingsRead(profile, settings);
         }
     }
@@ -1476,6 +1967,8 @@ public class SmoovBleController {
                         return;
                     }
                     puConnected = false;
+                    invalidateLedState();
+                    failDeviceSetting("F6 getrennt");
                     stopSpeedMonitoringWithMessage("F6 getrennt");
                     failDriveSettingsRead("F6 getrennt, Fahrparameter-Abfrage abgebrochen");
                     cancelPostDisconnectErrorRead("F6 wurde getrennt");
@@ -2081,14 +2574,15 @@ public class SmoovBleController {
             }
         } catch (RuntimeException e) {
             Log.e(TAG, "Failed to read stored key for " + redactAddress(address), e);
-            notifyError("Gespeicherter Schlüssel konnte nicht gelesen werden; verwende den Geräte-QR-Key");
+            notifyError("Gespeicherter Schlüssel konnte nicht gelesen werden");
+            return null;
         }
-        return SmoovKeyDerivation.qrToKey(storedQrCode);
+        return powerUnitKey == null ? null : powerUnitKey.clone();
     }
 
     private void startDeviceCommunication() {
         if (puAesActive || socRequest.isStarted()) return;
-        byte[] deviceKey = SmoovKeyDerivation.qrToKey(storedQrCode);
+        byte[] deviceKey = powerUnitKey;
         if (deviceKey == null || puGatt == null || puWriteChar == null || !puConnected) {
             notifyError("Geräte-Key oder aktive BLE-Verbindung fehlt");
             return;
@@ -2184,7 +2678,7 @@ public class SmoovBleController {
 
     private void onPowerUnitGattReady() {
         notifyDiagnostic("PU GATT bereit: Service, Write-Characteristic und Notifications initialisiert");
-        if (storedQrCode == null) {
+        if (powerUnitKey == null) {
             notifyWorkflowStatus("BLE verbunden. Jetzt den QR-Code der Antriebseinheit scannen.");
             return;
         }
@@ -2315,17 +2809,65 @@ public class SmoovBleController {
                     + " ms, TID=0x" + String.format("%02X", telegramId)
                     + ", Modus=" + (payload[0] & 0xFF));
         }
+        if (!isControlUnit && hasProtoId && deviceSetting != null
+                && deviceSettingStage != DeviceSettingStage.WRITE
+                && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
+                && telegramId == deviceSettingTid
+                && sourceId == (SmoovProtocol.SRC_ID_SMOOV & 0xFF)
+                && destId == (SmoovProtocol.SRC_ID_SMARTPHONE & 0xFF)
+                && serviceId == deviceSetting.service && paramId == deviceSetting.response) {
+            handleDeviceSettingResponse(payload);
+            return;
+        }
         if (paramId == SmoovProtocol.PID_ACKNOWLEDGE && payload.length > 0) {
             byte acknowledgement = payload[0];
+            if (!isControlUnit && hasProtoId && deviceSetting != null
+                    && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
+                    && telegramId == deviceSettingTid
+                    && sourceId == (SmoovProtocol.SRC_ID_SMOOV & 0xFF)
+                    && destId == (SmoovProtocol.SRC_ID_SMARTPHONE & 0xFF)
+                    && serviceId == deviceSetting.service && payload.length == 1) {
+                if (acknowledgement != SmoovProtocol.ACK) {
+                    failDeviceSetting("Geräteeinstellung abgelehnt (NACK "
+                            + String.format("0x%02X", acknowledgement & 0xFF) + ")");
+                } else if (deviceSettingStage == DeviceSettingStage.WRITE) {
+                    sendDeviceSettingRequest(DeviceSettingStage.VERIFY, deviceSetting.read, null);
+                }
+            }
+            if (!isControlUnit && hasProtoId
+                    && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
+                    && telegramId == ledRequestTid
+                    && sourceId == (SmoovProtocol.SRC_ID_SMOOV & 0xFF)
+                    && destId == (SmoovProtocol.SRC_ID_SMARTPHONE & 0xFF)
+                    && serviceId == 3 && payload.length == 1) {
+                if (acknowledgement != SmoovProtocol.ACK) {
+                    failLedRequest("Lichtbefehl abgelehnt");
+                } else if (ledWritePending) {
+                    mainHandler.removeCallbacks(ledTimeout);
+                    if (ledWriteGuard != null) ledWriteGuard.cancel();
+                    ledWriteGuard = null;
+                    queueLedRead();
+                }
+            }
             if (!isControlUnit && hasProtoId
                     && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
                     && telegramId == driveSettingsReadTid
                     && sourceId == (SmoovProtocol.SRC_ID_SMOOV & 0xFF)
                     && destId == (SmoovProtocol.SRC_ID_SMARTPHONE & 0xFF)
                     && serviceId == SmoovProtocol.SERVICE_ID_DRIVE_CTRL
-                    && payload.length == 1 && acknowledgement != SmoovProtocol.ACK) {
-                failDriveSettingsRead("Fahrparameter-Abfrage abgelehnt (NACK "
-                        + String.format("0x%02X", acknowledgement & 0xFF) + ")");
+                    && payload.length == 1) {
+                if (acknowledgement != SmoovProtocol.ACK) {
+                    failDriveSettingsRead("Fahrparameter-Anfrage abgelehnt (NACK "
+                            + String.format("0x%02X", acknowledgement & 0xFF) + ")");
+                } else if (driveSettingsReadStage == DriveSettingsReadStage.WRITE_MY) {
+                    mainHandler.removeCallbacks(driveSettingsReadTimeout);
+                    driveSettingsReadStage = DriveSettingsReadStage.IDLE;
+                    driveSettingsReadTid = -1;
+                    myWriteStage = MyWriteStage.VERIFY_AFTER;
+                    if (!readDriveSettings() && myWriteStage != MyWriteStage.IDLE) {
+                        finishMyWrite(false, "Fahrparameter-Rücklesen konnte nicht gestartet werden");
+                    }
+                }
             }
             if (!isControlUnit && hasProtoId && speedMonitorActive
                     && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
@@ -2478,6 +3020,22 @@ public class SmoovBleController {
                 && serviceId == SmoovProtocol.SERVICE_ID_DRIVE_CTRL
                 && (paramId == 0x62 || paramId == 0x52)) {
             handleDriveSettingsRead(paramId, payload);
+        } else if (!isControlUnit && hasProtoId
+                && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
+                && telegramId == ledRequestTid
+                && !ledWritePending && sourceId == (SmoovProtocol.SRC_ID_SMOOV & 0xFF)
+                && destId == (SmoovProtocol.SRC_ID_SMARTPHONE & 0xFF)
+                && serviceId == 3 && paramId == 0x12) {
+            if (payload.length != 1 || (payload[0] & 0xFF) > 7
+                    || (expectedLedState >= 0 && (payload[0] & 0xFF) != expectedLedState)) {
+                failLedRequest("Lichtzustand ungültig oder Änderung nicht bestätigt");
+            } else {
+                mainHandler.removeCallbacks(ledTimeout);
+                ledState = payload[0] & 0xFF;
+                ledRequestTid = -1;
+                expectedLedState = -1;
+                notifyLedState();
+            }
         } else if (!isControlUnit && hasProtoId && speedMonitorActive
                 && sppData[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
                 && telegramId == speedRequestTid
@@ -2802,7 +3360,7 @@ public class SmoovBleController {
     private void handleDriveControlResponse(boolean isControlUnit, byte paramId, byte[] payload) {
         if (payload.length < 1) return;
 
-        if (paramId == SmoovProtocol.PID_DRIVE_ERROR_CODE) {
+        if (isControlUnit && paramId == SmoovProtocol.PID_DRIVE_ERROR_CODE) {
             lastErrorCode = payload[0] & 0xFF;
         }
     }
@@ -2820,6 +3378,16 @@ public class SmoovBleController {
                 puAesConfirmed = true;
                 puPaired = true;
                 socRequest.complete();
+                if (powerUnitKey != null && puAddress != null) {
+                    try {
+                        if (keyStore.isPinConfigured()) {
+                            keyStore.saveKey("PU:" + puAddress, powerUnitKey);
+                        }
+                    } catch (RuntimeException e) {
+                        Log.e(TAG, "Failed to persist confirmed power-unit setup", e);
+                        notifyError("Antrieb verbunden, aber Einrichtung konnte nicht sicher gespeichert werden");
+                    }
+                }
                 if (aesConfirmationTimeoutRunnable != null) {
                     pairingHandler.removeCallbacks(aesConfirmationTimeoutRunnable);
                     aesConfirmationTimeoutRunnable = null;
@@ -2978,6 +3546,10 @@ public class SmoovBleController {
     }
 
     private boolean queueCommandForSession(byte[] command, long ackGapMs) {
+        return queueCommandForSession(command, ackGapMs, false);
+    }
+
+    private boolean queueCommandForSession(byte[] command, long ackGapMs, boolean repeatedSpeed) {
         if (!isControlUnitReadyForCommands()) {
             notifyError("Befehl nicht in 32-Sitzung eingereiht: Sitzung nicht aktiv");
             return false;
@@ -3012,7 +3584,7 @@ public class SmoovBleController {
             }
 
             // Inject into session for sending on next tick
-            controlSession.injectDriveCommand(command, ackGapMs);
+            controlSession.injectDriveCommand(command, ackGapMs, repeatedSpeed);
 
             // Set up timeout (same as direct send)
             writerHandler.postDelayed(() -> {
@@ -3037,6 +3609,11 @@ public class SmoovBleController {
     }
 
     private boolean sendEncryptedDeviceCommand(byte[] command, SmoovDriveCommandTracker.Request request) {
+        return sendEncryptedDeviceCommand(command, request, null);
+    }
+
+    private boolean sendEncryptedDeviceCommand(byte[] command, SmoovDriveCommandTracker.Request request,
+                                               SettingWriteGuard settingGuard) {
         if (!puConnected || puGatt == null || puWriteChar == null || !puAesActive || puEncryptor == null) {
             Log.w(TAG, "Cannot send encrypted command: BLE/AES communication is not active");
             return false;
@@ -3068,7 +3645,7 @@ public class SmoovBleController {
                 notifyDiagnostic(packetInfo);
             }
             return enqueueWrite(puGatt, puWriteChar, puEncryptor.encryptPacket(command),
-                    requestContext, telegramId, serviceId, paramId, false, null, request);
+                    requestContext, telegramId, serviceId, paramId, false, null, request, settingGuard);
         } catch (RuntimeException e) {
             Log.e(TAG, "Failed to encrypt device command", e);
             notifyError("Befehl konnte nicht verschlüsselt werden");
@@ -3154,6 +3731,21 @@ public class SmoovBleController {
                                  boolean quiet,
                                  WriteCompletion completion,
                                  SmoovDriveCommandTracker.Request driveRequest) {
+        return enqueueWrite(gatt, characteristic, value, requestContext, telegramId, serviceId,
+                paramId, quiet, completion, driveRequest, null);
+    }
+
+    private boolean enqueueWrite(BluetoothGatt gatt,
+                                 BluetoothGattCharacteristic characteristic,
+                                 byte[] value,
+                                 String requestContext,
+                                 int telegramId,
+                                 int serviceId,
+                                 int paramId,
+                                 boolean quiet,
+                                 WriteCompletion completion,
+                                 SmoovDriveCommandTracker.Request driveRequest,
+                                 SettingWriteGuard settingGuard) {
         int mtu = gatt == cuGatt ? cuMtu : puMtu;
         if (value.length > mtu - 3) {
             notifyDiagnostic("BLE Write nicht eingereiht: " + requestContext + ", "
@@ -3168,7 +3760,7 @@ public class SmoovBleController {
         }
         PendingBleWrite write = new PendingBleWrite(gatt, characteristic, value.clone(),
                 requestContext, telegramId, serviceId, paramId, quiet,
-                quiet ? controlSession : null, driveRequest, completion);
+                quiet ? controlSession : null, driveRequest, completion, settingGuard);
         writerHandler.post(() -> {
             if (abandonedGatts.contains(gatt)) {
                 notifyError("BLE-Schreibvorgang verworfen: Verbindung wird getrennt oder ist geschlossen");
@@ -3230,6 +3822,9 @@ public class SmoovBleController {
                 }
             } while (true);
             pendingWrite = candidate;
+            if (candidate != null && candidate.driveRequest != null) {
+                candidate.driveRequest.gattStarted = true;
+            }
             next = candidate;
         }
         if (discardedSessions > 0) {
@@ -3240,10 +3835,24 @@ public class SmoovBleController {
         }
         if (next == null) return;
 
-        next.characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
-        next.characteristic.setValue(next.value);
         long gattWriteStartedAtMs = SystemClock.elapsedRealtime();
-        boolean started = next.gatt.writeCharacteristic(next.characteristic);
+        boolean started;
+        if (next.settingGuard != null) {
+            int result = next.settingGuard.start(next);
+            if (result < 0) {
+                synchronized (writeLock) {
+                    if (pendingWrite == next) pendingWrite = null;
+                }
+                notifyDiagnostic("Einstellungs-Write vor GATT-Start verworfen: " + next.requestContext);
+                startNextWrite();
+                return;
+            }
+            started = result == 1;
+        } else {
+            next.characteristic.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);
+            next.characteristic.setValue(next.value);
+            started = next.gatt.writeCharacteristic(next.characteristic);
+        }
         if (!started) {
             synchronized (writeLock) {
                 if (pendingWrite == next) pendingWrite = null;
@@ -3305,6 +3914,9 @@ public class SmoovBleController {
                     && completed.quiet && completed.gatt == cuGatt;
             if (status != BluetoothGatt.GATT_SUCCESS) {
                 notifyError("Bluetooth-GATT-Schreiben fehlgeschlagen: " + status);
+                if (completed.settingGuard != null) {
+                    completed.settingGuard.reject("Einstellungs-Write fehlgeschlagen; Gerätezustand prüfen");
+                }
                 failSocWrite(completed);
                 failDriveWrite(completed);
                 if (completed.telegramId == pendingControlUnitKeyTelegramId

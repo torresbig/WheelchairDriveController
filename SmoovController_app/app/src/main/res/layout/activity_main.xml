@@ -1,17 +1,135 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <include layout="@layout/cockpit" />
+
+<ScrollView
     android:id="@+id/mainScroll"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="?attr/colorSurface"
-    android:fillViewport="true">
+    android:fillViewport="true"
+    android:visibility="gone">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
         android:padding="16dp">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBackToCockpit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Zurück zur Steuerung" />
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardCornerRadius="16dp"
+            app:cardUseCompatPadding="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Geräteeinstellungen"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSettingsLight"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:enabled="false"
+            android:text="Rücklicht: --" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnChargingLeds"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:enabled="false"
+            android:text="Lade-LEDs: --" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Neue Geräte- und Fahrparameter-Einstellungen sind noch nicht am Antrieb getestet. Änderungen nur am gesicherten Werkstattaufbau prüfen."
+            android:textColor="#FFB4AB" />
+
+        <TextView
+            android:id="@+id/tvDeviceSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Geräteeinstellungen: nicht gelesen" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnBuzzerSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:enabled="false"
+            android:text="Signaltöne" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnMountingSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:enabled="false"
+            android:text="Montageseite" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnTimeoutSettings"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:enabled="false"
+            android:text="Standby- und Abschaltzeit" />
+
+        </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <com.google.android.material.card.MaterialCardView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            app:cardCornerRadius="16dp"
+            app:cardUseCompatPadding="true">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="App-Einstellungen"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnPersonalData"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Persönliche Daten" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnSpeedUnit"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Geschwindigkeitseinheit" />
+
+        </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
         <TextView
             android:id="@+id/smoovHeader"
@@ -93,6 +211,18 @@
                     android:hint="Bluetooth-Adresse"
                     android:inputType="textCapCharacters"
                     android:singleLine="true" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFindPowerUnit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Antrieb suchen" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnFindControlUnit"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="Bedieneinheit suchen" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnConnect"
@@ -197,6 +327,13 @@
                     android:text="Fahrprofil: noch nicht gelesen"
                     android:textSize="14sp" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnMySettings"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:enabled="false"
+                    android:text="Aktives Fahrprofil bearbeiten" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -263,36 +400,6 @@
                     android:textStyle="bold" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnEnableRemote"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:enabled="false"
-                    android:text="Steuerung freigeben (experimentell)" />
-
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSpeedDown"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:enabled="false"
-                        android:text="Speed −" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnSpeedUp"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:enabled="false"
-                        android:text="Speed +" />
-                </LinearLayout>
-
-                <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnWakeControlUnit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -304,20 +411,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:checked="false"
+                    android:visibility="gone"
                     android:text="Vor Speed-Schritt automatisch aufwecken" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Wenn Standby erkannt wird, wartet die App auf die aktive Modusmeldung. Erst danach folgt ein Speed-Schritt."
+                    android:text="Im Standby zweimal Plus drücken oder Stopp halten, um aufzuwecken."
                     android:textSize="12sp" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnShortStop"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:enabled="false"
-                    android:text="Kurzer Stopp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnLongStop"
@@ -330,7 +431,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Experimentelle Steuerung, nicht sicherheitszertifiziert. Der kurze F2-Befehl ist nicht als physischer Bewegungsstopp verifiziert und kein Not-Aus. Tests nur mit freiem Antriebsrad und ohne Person im Rollstuhl."
+                    android:text="Die Steuerung ist nicht sicherheitszertifiziert; Stopp ist kein Not-Aus. Tests nur mit gesichertem Antriebsrad und ohne Person im Rollstuhl."
                     android:textColor="#B00020"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -400,7 +501,7 @@
                         android:id="@+id/diagnosticScroll"
                         android:layout_width="match_parent"
                         android:layout_height="180dp"
-                        android:background="#EEEEEE"
+                        android:background="#20262D"
                         android:fillViewport="true"
                         android:padding="8dp">
 
@@ -417,3 +518,4 @@
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
 </ScrollView>
+</FrameLayout>

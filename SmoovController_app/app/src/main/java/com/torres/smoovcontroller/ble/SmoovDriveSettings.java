@@ -8,6 +8,8 @@ public final class SmoovDriveSettings {
             10, 20, 30, 40, 50, 60, 70, 80, 85, 90,
             100, 110, 120, 130, 140, 150, 160, 170, 180, 190
     };
+    private static final int[] SUPPORT_VALUES = {10, 20, 30, 40, 50, 55};
+    private static final int[] CUTOFF_VALUES = {35, 40, 45, 50, 55};
 
     private final byte[] payload;
 
@@ -22,12 +24,20 @@ public final class SmoovDriveSettings {
         return readUnsignedShort(1);
     }
 
+    public int getMotorSupport() {
+        return payload[0] & 0xff;
+    }
+
     public int getSpeedStepHundredthsKmh() {
         return readUnsignedShort(7);
     }
 
     public int getRampUp() {
         return readUnsignedShort(9);
+    }
+
+    public int getCutoffAngle() {
+        return payload[5] & 0xff;
     }
 
     public byte[] toReadPayload() {
@@ -58,6 +68,46 @@ public final class SmoovDriveSettings {
             writeShort(write, 10, rampUp);
         }
         return write;
+    }
+
+    public byte[] toMyWritePayload(Integer support, Integer speedStepTenthsKmh, Integer rampUp) {
+        return toMyWritePayload(support, speedStepTenthsKmh, rampUp, null);
+    }
+
+    public byte[] toMyWritePayload(Integer support, Integer speedStepTenthsKmh, Integer rampUp,
+                                   Integer cutoffAngle) {
+        validateMyChanges(support, speedStepTenthsKmh, rampUp, cutoffAngle);
+        if (getMotorSupport() < 10 || getMotorSupport() > 100 ||
+                getMaxSpeedMmPerSec() < 556 || getMaxSpeedMmPerSec() > 5556 ||
+                (payload[3] & 0xff) > 180 || (payload[4] & 0xff) > 180 ||
+                (payload[5] & 0xff) > 90 || (payload[6] & 0xff) == 0 ||
+                getSpeedStepHundredthsKmh() < 1 || getSpeedStepHundredthsKmh() > 500) {
+            throw new IllegalArgumentException("Gelesene Fahrparameter sind ungültig; keine Änderung gesendet");
+        }
+        byte[] write = toWritePayload(null, speedStepTenthsKmh, rampUp);
+        if (support != null) write[1] = support.byteValue();
+        if (cutoffAngle != null) write[6] = cutoffAngle.byteValue();
+        return write;
+    }
+
+    public static void validateMyChanges(Integer support, Integer speedStepTenthsKmh, Integer rampUp) {
+        validateMyChanges(support, speedStepTenthsKmh, rampUp, null);
+    }
+
+    public static void validateMyChanges(Integer support, Integer speedStepTenthsKmh, Integer rampUp,
+                                         Integer cutoffAngle) {
+        if (support != null && Arrays.binarySearch(SUPPORT_VALUES, support) < 0) {
+            throw new IllegalArgumentException("Unterstützung: 10, 20, 30, 40, 50 oder 55 Prozent");
+        }
+        if (speedStepTenthsKmh != null && (speedStepTenthsKmh < 1 || speedStepTenthsKmh > 10)) {
+            throw new IllegalArgumentException("Speed-Schrittweite: 0,1 bis 1,0 km/h");
+        }
+        if (rampUp != null && Arrays.binarySearch(RAMP_VALUES, rampUp) < 0) {
+            throw new IllegalArgumentException("Unzulässiger Beschleunigungswert");
+        }
+        if (cutoffAngle != null && Arrays.binarySearch(CUTOFF_VALUES, cutoffAngle) < 0) {
+            throw new IllegalArgumentException("Abschaltwinkel: 35, 40, 45, 50 oder 55");
+        }
     }
 
     private int readUnsignedShort(int offset) {

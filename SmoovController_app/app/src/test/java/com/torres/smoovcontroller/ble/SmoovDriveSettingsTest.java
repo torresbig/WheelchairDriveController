@@ -25,6 +25,39 @@ public class SmoovDriveSettingsTest {
         assertEquals(1666, ((written[2] & 0xff) << 8) | (written[3] & 0xff));
     }
 
+    @Test
+    public void myChangesKeepLicensedMaximumAndOtherParameters() {
+        byte[] snapshot = {40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50};
+        SmoovDriveSettings settings = new SmoovDriveSettings(snapshot);
+        assertArrayEquals(new byte[]{0, 55, 16, 0, 38, 22, 45, 16, 0, 100, 0, 85},
+                settings.toMyWritePayload(55, 10, 85));
+        assertEquals(40, settings.getMotorSupport());
+    }
+
+    @Test
+    public void cutoffChangePreservesOtherFields() {
+        SmoovDriveSettings settings = new SmoovDriveSettings(
+                new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50});
+        assertEquals(45, settings.getCutoffAngle());
+        assertArrayEquals(new byte[]{0, 40, 16, 0, 38, 22, 55, 16, 0, 50, 0, 50},
+                settings.toMyWritePayload(null, null, null, 55));
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsUnknownCutoffAngle() {
+        SmoovDriveSettings.validateMyChanges(null, null, null, 51);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsUnknownMySupport() {
+        new SmoovDriveSettings(new byte[11]).toMyWritePayload(54, null, null);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsInvalidSnapshotBeforeWritingMy() {
+        new SmoovDriveSettings(new byte[11]).toMyWritePayload(55, null, null);
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void rejectsLicensedSpeedRange() {
         new SmoovDriveSettings(new byte[11]).toWritePayload(65, null, null);

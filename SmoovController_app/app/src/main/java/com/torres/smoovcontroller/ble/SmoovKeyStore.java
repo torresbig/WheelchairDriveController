@@ -21,6 +21,7 @@ public class SmoovKeyStore {
 
     private final android.content.Context context;
     private final java.util.Map<String, byte[]> cache = new java.util.HashMap<>();
+    private SmoovPinStore pinStore;
 
     public SmoovKeyStore(android.content.Context context) {
         this.context = context.getApplicationContext();
@@ -40,6 +41,58 @@ public class SmoovKeyStore {
         }
     }
 
+    private SmoovPinStore pinStore() {
+        if (pinStore == null) pinStore = new SmoovPinStore(getPrefs());
+        return pinStore;
+    }
+
+    public synchronized boolean isPinConfigured() {
+        return pinStore().isConfigured();
+    }
+
+    public synchronized void configurePin(char[] pin) {
+        pinStore().configure(pin);
+        cache.clear();
+    }
+
+    public synchronized boolean unlockPin(char[] pin) {
+        return pinStore().unlock(pin);
+    }
+
+    public synchronized void lock() {
+        cache.clear();
+        if (pinStore != null) pinStore.lock();
+    }
+
+    public synchronized void reset() {
+        pinStore().reset();
+        cache.clear();
+    }
+
+    public synchronized void saveDeviceAddress(String address) {
+        pinStore().put("_device_address", address);
+    }
+
+    public synchronized String loadDeviceAddress() {
+        return pinStore().get("_device_address");
+    }
+
+    public synchronized void saveControlAddress(String powerAddress, String controlAddress) {
+        pinStore().put("_control_address:" + powerAddress, controlAddress);
+    }
+
+    public synchronized String loadControlAddress(String powerAddress) {
+        return pinStore().get("_control_address:" + powerAddress);
+    }
+
+    public synchronized void savePersonalData(String data) {
+        pinStore().put("_personal_data", data);
+    }
+
+    public synchronized String loadPersonalData() {
+        return pinStore().get("_personal_data");
+    }
+
     /**
      * Persist the AES key for a given MAC address.
      */
@@ -47,7 +100,11 @@ public class SmoovKeyStore {
         if (macAddress == null || key == null || key.length != 16) {
             throw new IllegalArgumentException("A MAC address and 16-byte AES key are required");
         }
-        getPrefs().edit().putString(macAddress, bytesToHex(key)).apply();
+        if (isPinConfigured()) {
+            pinStore().put(macAddress, bytesToHex(key));
+        } else if (!getPrefs().edit().putString(macAddress, bytesToHex(key)).commit()) {
+            throw new IllegalStateException("Key konnte nicht gespeichert werden");
+        }
         cache.put(macAddress, key.clone());
         Log.d(TAG, "Key saved for configured device");
     }
@@ -63,7 +120,7 @@ public class SmoovKeyStore {
         if (cached != null) {
             return cached.clone();
         }
-        String hex = getPrefs().getString(macAddress, null);
+        String hex = isPinConfigured() ? pinStore().get(macAddress) : getPrefs().getString(macAddress, null);
         if (hex == null) return null;
         byte[] key = hexToBytes(hex);
         cache.put(macAddress, key);
@@ -77,7 +134,11 @@ public class SmoovKeyStore {
         if (macAddress == null) {
             return;
         }
-        getPrefs().edit().remove(macAddress).apply();
+        if (isPinConfigured()) {
+            pinStore().remove(macAddress);
+        } else if (!getPrefs().edit().remove(macAddress).commit()) {
+            throw new IllegalStateException("Key konnte nicht entfernt werden");
+        }
         cache.remove(macAddress);
     }
 

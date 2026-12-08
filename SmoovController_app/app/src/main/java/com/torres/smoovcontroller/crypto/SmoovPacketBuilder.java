@@ -438,15 +438,13 @@ public final class SmoovPacketBuilder {
     }
 
     /**
-     * F2-Stopp-Payload-Varianten (aus Original-Fernbedienungs-Captures).
+     * F2-Payload-Varianten aus den Original-Mitschnitten.
      * <p>
-     * Diese Werte sind Platzhalter – ersetze sie durch die echten 3 Bytes aus deinem Capture.
-     * Variante A: wird bei kurzem und langem Drücken gesendet (erste 2 oder 3 Pakete)
-     * Variante B: wird nur beim kurzen Drücken als 3. Paket gesendet
+     * Die Bedeutung der Felder und die physische Wirkung sind ungeklärt.
      * </p>
      */
     public static final byte[] F2_PAYLOAD_VARIANT_A = new byte[]{(byte) 0x01, 0x00, 0x00};
-    public static final byte[] F2_PAYLOAD_VARIANT_B = new byte[]{(byte) 0x02, 0x00, 0x00};
+    public static final byte[] F2_PAYLOAD_VARIANT_B = new byte[F2_PAYLOAD_VARIANT_A.length];
 
     /**
      * Build F2 stop/standby command for endpoint 32 (SID=0x01, PID=0xF2, 3 Byte Payload).

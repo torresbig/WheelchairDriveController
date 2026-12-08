@@ -4,8 +4,11 @@ import com.torres.smoovcontroller.crypto.SmoovPacketBuilder;
 import com.torres.smoovcontroller.crypto.SmoovProtocol;
 
 import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
-import java.util.Queue;
 
 /**
  * Control-unit session on endpoint 32, reproduced from the captured traffic of the real remote.
@@ -32,6 +35,10 @@ public final class SmoovControlUnitSession {
     public static final int INIT_STEP_INTERVAL_MS = 200;
     public static final int LOOP_STEP_INTERVAL_MS = 300;
     public static final int CAPTURED_F2_ACK_GAP_MS = 25;
+    // At least the shortest observed write-to-write gap, measured again after the ACK.
+    public static final int SPEED_ACK_GAP_MS = 125;
+    private static final int MAX_QUEUED_SPEED_COMMANDS = 8;
+    private static final int MAX_CONSECUTIVE_SPEED_COMMANDS = 4;
     // The probe/ACK handshake uses telegram ID 0x80; the real remote continues with 0x81.
     private static final int FIRST_TELEGRAM_ID = 0x81;
 
@@ -65,10 +72,12 @@ public final class SmoovControlUnitSession {
     private static final class InjectedCommand {
         final byte[] packet;
         final long ackGapMs;
+        final boolean repeatedSpeed;
 
-        InjectedCommand(byte[] packet, long ackGapMs) {
+        InjectedCommand(byte[] packet, long ackGapMs, boolean repeatedSpeed) {
             this.packet = packet;
             this.ackGapMs = ackGapMs;
+            this.repeatedSpeed = repeatedSpeed;
         }
     }
 
@@ -103,9 +112,13 @@ public final class SmoovControlUnitSession {
     private long pendingSentAt;
     private long nextSendAt;
     private boolean pendingInjectedCommand;
+    private boolean pendingSpeedCommand;
+    private boolean pendingRepeatedSpeed;
+    private int consecutiveSpeedCommands;
     private long pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
     private int completedCycles;
-    private int systemMode = -1;
+    private volatile int systemMode = -1;
+    private volatile long modeRevision;
     private int errorCode = -1;
     private int ledMask = -1;
     private String failureReason;
@@ -113,7 +126,7 @@ public final class SmoovControlUnitSession {
     private boolean statusChanged;
 
     // Queue for injected drive commands (sent between polling steps)
-    private final Queue<InjectedCommand> injectedCommands = new ArrayDeque<>();
+    private final Deque<InjectedCommand> injectedCommands = new ArrayDeque<>();
 
     public SmoovControlUnitSession(BatterySource battery) {
         this.battery = battery;
@@ -128,10 +141,14 @@ public final class SmoovControlUnitSession {
         pendingTelegramId = -1;
         pendingStep = null;
         pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
+        consecutiveSpeedCommands = 0;
         pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
         nextSendAt = nowMs + INIT_STEP_INTERVAL_MS;
         completedCycles = 0;
         systemMode = -1;
+        modeRevision++;
         errorCode = -1;
         ledMask = -1;
         failureReason = null;
@@ -144,6 +161,8 @@ public final class SmoovControlUnitSession {
         pendingTelegramId = -1;
         pendingStep = null;
         pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
         pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
         injectedCommands.clear();
         statusChanged = true;
@@ -159,6 +178,10 @@ public final class SmoovControlUnitSession {
     }
 
     public void injectDriveCommand(byte[] sppPacket, long ackGapMs) {
+        injectDriveCommand(sppPacket, ackGapMs, false);
+    }
+
+    public void injectDriveCommand(byte[] sppPacket, long ackGapMs, boolean repeatedSpeed) {
         if (ackGapMs < 0) {
             throw new IllegalArgumentException("ACK gap must not be negative");
         }
@@ -167,8 +190,71 @@ public final class SmoovControlUnitSession {
                 && sppPacket[SmoovProtocol.POS_PROTOCOL_ID] == SmoovProtocol.PROTOCOL_ID_STANDARD
                 && sppPacket[SmoovProtocol.POS_SOURCE_ID] == SmoovProtocol.SRC_ID_ECS
                 && sppPacket[SmoovProtocol.POS_DEST_ID] == SmoovProtocol.DEST_ID_REMOTE_TRAFFIC) {
-            injectedCommands.add(new InjectedCommand(sppPacket.clone(), ackGapMs));
+            injectedCommands.add(new InjectedCommand(sppPacket.clone(), ackGapMs, repeatedSpeed));
         }
+    }
+
+    private static boolean isSpeedCommand(InjectedCommand command) {
+        return command.packet[SmoovProtocol.POS_SERVICE_ID] == SID_DRIVE
+                && command.packet[SmoovProtocol.POS_PARAM_ID] == SmoovProtocol.PID_REMOTE_SPEED_STEP;
+    }
+
+    public boolean canQueueSpeedCommand() {
+        int count = 0;
+        for (InjectedCommand command : injectedCommands) {
+            if (isSpeedCommand(command)) count++;
+        }
+        return count < MAX_QUEUED_SPEED_COMMANDS;
+    }
+
+    public boolean hasQueuedSpeedCommand() {
+        for (InjectedCommand command : injectedCommands) {
+            if (isSpeedCommand(command)) return true;
+        }
+        return false;
+    }
+
+    public List<Integer> cancelQueuedSpeedCommands(boolean repeatedOnly) {
+        List<Integer> telegramIds = new ArrayList<>();
+        Iterator<InjectedCommand> iterator = injectedCommands.iterator();
+        while (iterator.hasNext()) {
+            InjectedCommand command = iterator.next();
+            if (isSpeedCommand(command) && (!repeatedOnly || command.repeatedSpeed)) {
+                telegramIds.add(command.packet[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF);
+                iterator.remove();
+            }
+        }
+        return telegramIds;
+    }
+
+    public List<Integer> cancelQueuedWakeCommands() {
+        List<Integer> telegramIds = new ArrayList<>();
+        Iterator<InjectedCommand> iterator = injectedCommands.iterator();
+        while (iterator.hasNext()) {
+            InjectedCommand command = iterator.next();
+            if (command.packet[SmoovProtocol.POS_SERVICE_ID] == SID_DRIVE
+                    && command.packet[SmoovProtocol.POS_PARAM_ID] == PID_WRITE) {
+                telegramIds.add(command.packet[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF);
+                iterator.remove();
+            }
+        }
+        return telegramIds;
+    }
+
+    public int pendingSpeedTelegramId(boolean repeatedOnly) {
+        return pendingSpeedCommand && (!repeatedOnly || pendingRepeatedSpeed)
+                ? pendingTelegramId : -1;
+    }
+
+    public void cancelPendingSpeedCommand(long nowMs) {
+        if (!pendingSpeedCommand) return;
+        pendingTelegramId = -1;
+        pendingStep = null;
+        pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
+        pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
+        nextSendAt = nowMs;
     }
 
     /** Returns true if there are pending injected commands. */
@@ -179,19 +265,24 @@ public final class SmoovControlUnitSession {
     /**
      * Returns the next plain SPP request if one is due, otherwise null. At most one telegram is in
      * flight; the next request only follows after its reply or ACK.
-     * Injected drive commands have priority over polling steps.
+     * Injected drive commands have priority, but polling cannot be starved by speed steps.
      */
     public byte[] nextRequest(long nowMs) {
         if (state != State.RUNNING || pendingTelegramId >= 0 || nowMs < nextSendAt) return null;
 
         // Priority 1: injected drive commands (from API)
-        if (!injectedCommands.isEmpty()) {
+        if (!injectedCommands.isEmpty()
+                && (!isSpeedCommand(injectedCommands.peek())
+                    || consecutiveSpeedCommands < MAX_CONSECUTIVE_SPEED_COMMANDS)) {
             InjectedCommand injected = injectedCommands.poll();
             byte[] packet = injected.packet;
             pendingTelegramId = packet[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
             pendingStep = new Step(packet[SmoovProtocol.POS_SERVICE_ID],
                     packet[SmoovProtocol.POS_PARAM_ID], null, false);
             pendingInjectedCommand = true;
+            pendingSpeedCommand = isSpeedCommand(injected);
+            pendingRepeatedSpeed = injected.repeatedSpeed;
+            consecutiveSpeedCommands = pendingSpeedCommand ? consecutiveSpeedCommands + 1 : 0;
             pendingInjectedAckGapMs = injected.ackGapMs;
             pendingSentAt = nowMs;
             nextSendAt = nowMs + pendingInjectedAckGapMs;
@@ -200,10 +291,13 @@ public final class SmoovControlUnitSession {
 
         // Priority 2: normal polling steps (init or loop)
         Step step = inInit ? INIT_STEPS[stepIndex] : LOOP_STEPS[stepIndex];
+        consecutiveSpeedCommands = 0;
         int telegramId = SmoovPacketBuilder.nextControlUnitTelegramId() & 0xFF;
         pendingTelegramId = telegramId;
         pendingStep = step;
         pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
         pendingSentAt = nowMs;
         nextSendAt = nowMs + (inInit ? INIT_STEP_INTERVAL_MS : LOOP_STEP_INTERVAL_MS);
         byte[] payload = step.batteryPayload
@@ -260,6 +354,8 @@ public final class SmoovControlUnitSession {
                 pendingTelegramId = -1;
                 pendingStep = null;
                 pendingInjectedCommand = false;
+                pendingSpeedCommand = false;
+                pendingRepeatedSpeed = false;
                 nextSendAt = nowMs + pendingInjectedAckGapMs;
                 pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
             } else if (pendingStep.pid != PID_READ) {
@@ -296,6 +392,8 @@ public final class SmoovControlUnitSession {
         pendingTelegramId = -1;
         pendingStep = null;
         pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
         advanceStep();
         return SmoovPacketBuilder.buildControlUnitAck(telegramId, sid);
     }
@@ -303,6 +401,7 @@ public final class SmoovControlUnitSession {
     private void updateMode(int value) {
         if (value != systemMode) {
             systemMode = value;
+            modeRevision++;
             statusChanged = true;
         }
     }
@@ -331,6 +430,8 @@ public final class SmoovControlUnitSession {
         pendingTelegramId = -1;
         pendingStep = null;
         pendingInjectedCommand = false;
+        pendingSpeedCommand = false;
+        pendingRepeatedSpeed = false;
         pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
         statusChanged = true;
     }
@@ -352,6 +453,7 @@ public final class SmoovControlUnitSession {
     public String getFailureReason() { return failureReason; }
     public int getCompletedCycles() { return completedCycles; }
     public int getSystemMode() { return systemMode; }
+    public long getModeRevision() { return modeRevision; }
     public boolean isStandby() {
         return systemMode == (SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
     }

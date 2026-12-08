@@ -1,21 +1,6 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
 
-}
-
-val smoovProperties = Properties().apply {
-    val file = rootProject.file("smoov.properties")
-    if (file.isFile) file.inputStream().use { load(it) }
-}
-
-fun configuredMac(propertyName: String): String {
-    val value = smoovProperties.getProperty(propertyName)?.trim().orEmpty()
-    require(value.isEmpty() || value.matches(Regex("(?i)[0-9a-f]{2}(:[0-9a-f]{2}){5}"))) {
-        "Invalid local MAC address in $propertyName"
-    }
-    return value.uppercase()
 }
 
 android {
@@ -30,12 +15,6 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        buildConfigField("String", "SMOOV_POWER_UNIT_MAC", "\"${configuredMac("smoov.powerUnitMac")}\"")
-        buildConfigField("String", "SMOOV_CONTROL_UNIT_MAC", "\"${configuredMac("smoov.controlUnitMac")}\"")
-    }
-
-    buildFeatures {
-        buildConfig = true
     }
 
     buildTypes {

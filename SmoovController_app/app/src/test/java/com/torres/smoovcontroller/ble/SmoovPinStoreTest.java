@@ -1,0 +1,87 @@
+package com.torres.smoovcontroller.ble;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
+import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 34, manifest = Config.NONE)
+public class SmoovPinStoreTest {
+    @Test
+    public void personalDataIsEncryptedAndRequiresPinAfterRestart() {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("pin-personal-data", Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        SmoovPinStore vault = new SmoovPinStore(prefs);
+        vault.configure("1234".toCharArray());
+        String data = "{\"firstname\":\"Beispiel\"}";
+        vault.put("_personal_data", data);
+        assertNotEquals(data, prefs.getString("_personal_data", null));
+        vault.lock();
+        SmoovPinStore restarted = new SmoovPinStore(prefs);
+        assertFalse(restarted.unlock("9999".toCharArray()));
+        assertTrue(restarted.unlock("1234".toCharArray()));
+        assertEquals(data, restarted.get("_personal_data"));
+        restarted.reset();
+        assertFalse(prefs.contains("_personal_data"));
+    }
+
+    @Test
+    public void migratesExistingKeysAndRequiresCorrectPinAfterRestart() {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("pin-migration", Context.MODE_PRIVATE);
+        prefs.edit().clear().putString("CU:test", "0123456789ABCDEF0123456789ABCDEF").commit();
+        SmoovPinStore vault = new SmoovPinStore(prefs);
+        vault.configure("1234".toCharArray());
+        assertNotEquals("0123456789ABCDEF0123456789ABCDEF", prefs.getString("CU:test", null));
+        vault.put("_device_address", "example");
+        vault.lock();
+        try {
+            vault.get("CU:test");
+            fail("locked vault returned a key");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("gesperrt"));
+        }
+        SmoovPinStore restarted = new SmoovPinStore(prefs);
+        assertFalse(restarted.unlock("9999".toCharArray()));
+        assertTrue(restarted.unlock("1234".toCharArray()));
+        assertEquals("0123456789ABCDEF0123456789ABCDEF", restarted.get("CU:test"));
+        assertEquals("example", restarted.get("_device_address"));
+    }
+
+    @Test
+    public void rejectsWrongLengthAndTemporarilyLocksAfterFailedAttempts() {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("pin-lockout", Context.MODE_PRIVATE);
+        prefs.edit().clear().commit();
+        SmoovPinStore vault = new SmoovPinStore(prefs);
+        try {
+            vault.configure("123".toCharArray());
+            fail("short PIN accepted");
+        } catch (IllegalArgumentException expected) {
+            assertFalse(vault.isConfigured());
+        }
+        vault.configure("1234".toCharArray());
+        vault.lock();
+        for (int i = 0; i < 5; i++) assertFalse(vault.unlock("0000".toCharArray()));
+        try {
+            new SmoovPinStore(prefs).unlock("1234".toCharArray());
+            fail("lockout ignored");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("Fehlversuche"));
+        }
+        vault.reset();
+        assertFalse(vault.isConfigured());
+    }
+}

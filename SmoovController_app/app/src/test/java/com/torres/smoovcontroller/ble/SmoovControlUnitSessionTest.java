@@ -123,6 +123,46 @@ public class SmoovControlUnitSessionTest {
     }
 
     @Test
+    public void rapidSpeedStepsWaitForAckAndDoNotStarvePolling() {
+        session.start(now);
+        SmoovPacketBuilder builder = SmoovPacketBuilder.forControlUnit();
+        for (int i = 0; i < 5; i++) {
+            session.injectDriveCommand(builder.buildWriteRemoteSpeed32((byte) 1),
+                    SmoovControlUnitSession.SPEED_ACK_GAP_MS);
+        }
+        now += SmoovControlUnitSession.INIT_STEP_INTERVAL_MS;
+        for (int i = 0; i < 4; i++) {
+            byte[] request = session.nextRequest(now);
+            assertNotNull(request);
+            assertEquals(0xE2, request[5] & 0xFF);
+            assertNull(session.nextRequest(now + 1_000));
+            session.handleIncoming(driveReply(request), now);
+            assertNull(session.nextRequest(now + SmoovControlUnitSession.SPEED_ACK_GAP_MS - 1));
+            now += SmoovControlUnitSession.SPEED_ACK_GAP_MS;
+        }
+        byte[] poll = session.nextRequest(now);
+        assertNotNull(poll);
+        assertEquals(0x10, poll[5] & 0xFF);
+        assertTrue(session.hasInjectedCommands());
+    }
+
+    @Test
+    public void speedNackPreventsQueuedSpeedFromBeingSent() {
+        session.start(now);
+        SmoovPacketBuilder builder = SmoovPacketBuilder.forControlUnit();
+        session.injectDriveCommand(builder.buildWriteRemoteSpeed32((byte) 1),
+                SmoovControlUnitSession.SPEED_ACK_GAP_MS);
+        session.injectDriveCommand(builder.buildWriteRemoteSpeed32((byte) 1),
+                SmoovControlUnitSession.SPEED_ACK_GAP_MS);
+        now += SmoovControlUnitSession.INIT_STEP_INTERVAL_MS;
+        byte[] first = session.nextRequest(now);
+        assertNotNull(first);
+        session.handleIncoming(spp(first[1] & 0xFF, 1, 4, 1, 0xFF, 0x80), now);
+        assertEquals(SmoovControlUnitSession.State.FAILED, session.getState());
+        assertNull(session.nextRequest(now + 10_000));
+    }
+
+    @Test
     public void simulatedLongPressKeepsPollingAndAcknowledgesStandbyUntilStopped() {
         assertFalse(session.isStandby());
         session.start(now);

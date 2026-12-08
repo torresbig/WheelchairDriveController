@@ -14,6 +14,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.doThrow;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.bluetooth.BluetoothGatt;
@@ -81,7 +82,7 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
-    public void shortStopQueuesTheExistingF2SequenceWithoutBlocking() throws Exception {
+    public void shortStopQueuesTheObservedF2SequenceWithoutBlocking() throws Exception {
         set("cuPaired", true);
         SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
         session.start(0);
@@ -91,7 +92,7 @@ public class SmoovBleControllerQueueTest {
         byte[][] expected = {
                 SmoovPacketBuilder.F2_PAYLOAD_VARIANT_A,
                 SmoovPacketBuilder.F2_PAYLOAD_VARIANT_A,
-                SmoovPacketBuilder.F2_PAYLOAD_VARIANT_B
+                new byte[SmoovPacketBuilder.F2_PAYLOAD_VARIANT_A.length]
         };
         long now = 1_000;
         for (int i = 0; i < expected.length; i++) {
@@ -215,6 +216,11 @@ public class SmoovBleControllerQueueTest {
         assertArrayEquals(key, (byte[]) get("controlProbeKey"));
 
         when(keyStore.loadKey("CU:" + address)).thenReturn(key.clone());
+        byte[] puKey = new byte[16];
+        Arrays.fill(puKey, (byte) 0x33);
+        when(keyStore.loadKey("PU:" + address)).thenReturn(puKey.clone());
+        when(keyStore.isPinConfigured()).thenReturn(true);
+        when(keyStore.loadControlAddress(address)).thenReturn("02:00:00:00:00:02");
         BluetoothAdapter adapter = mock(BluetoothAdapter.class);
         BluetoothDevice device = mock(BluetoothDevice.class);
         when(adapter.isEnabled()).thenReturn(true);
@@ -226,12 +232,72 @@ public class SmoovBleControllerQueueTest {
 
         assertTrue(controller.connectPowerUnit(address));
         verify(keyStore).loadKey("CU:" + address);
+        verify(keyStore).loadKey("PU:" + address);
+        assertArrayEquals(puKey, (byte[]) get("powerUnitKey"));
         assertArrayEquals(key, (byte[]) get("controlProbeKey"));
         assertTrue(controller.hasControlUnitKey());
+        assertTrue(controller.hasControlEndpointAddress());
 
         set("puConnected", true);
         set("puAesConfirmed", true);
         assertTrue(controller.canSwitchToControlEndpoint());
+    }
+
+    @Test
+    public void controlAddressIsSavedOnlyAfterSuccessfulProbe() throws Exception {
+        SmoovKeyStore keyStore = mock(SmoovKeyStore.class);
+        when(keyStore.isPinConfigured()).thenReturn(true);
+        when(keyStore.loadKey(any())).thenReturn(new byte[16]);
+        set("keyStore", keyStore);
+        set("puAddress", "02:00:00:00:00:01");
+        set("cuGatt", null);
+        set("puAesConfirmed", false);
+        assertFalse(controller.setControlEndpointAddress("02:00:00:00:00:02"));
+        verify(keyStore, never()).saveControlAddress(any(), any());
+        set("puAesConfirmed", true);
+        assertTrue(controller.setControlEndpointAddress("02:00:00:00:00:02"));
+        verify(keyStore, never()).saveControlAddress(any(), any());
+        verify(keyStore, never()).saveDeviceAddress(any());
+        Method finish = controller.getClass().getDeclaredMethod("finishControlProbe");
+        finish.setAccessible(true);
+        finish.invoke(controller);
+        verify(keyStore).saveControlAddress("02:00:00:00:00:01", "02:00:00:00:00:02");
+        verify(keyStore).saveDeviceAddress("02:00:00:00:00:01");
+        set("cuGatt", cu);
+        assertFalse(controller.setControlEndpointAddress("02:00:00:00:00:03"));
+        verify(keyStore, never()).saveControlAddress("02:00:00:00:00:01", "02:00:00:00:00:03");
+    }
+
+    @Test
+    public void failedControlAddressStorageDoesNotReplaceDefaultDevice() throws Exception {
+        SmoovKeyStore keyStore = mock(SmoovKeyStore.class);
+        when(keyStore.isPinConfigured()).thenReturn(true);
+        when(keyStore.loadKey(any())).thenReturn(new byte[16]);
+        set("keyStore", keyStore);
+        set("puAddress", "02:00:00:00:00:01");
+        set("cuGatt", null);
+        doThrow(new IllegalStateException("storage failure")).when(keyStore)
+                .saveControlAddress("02:00:00:00:00:01", "02:00:00:00:00:02");
+        assertTrue(controller.setControlEndpointAddress("02:00:00:00:00:02"));
+        Method finish = controller.getClass().getDeclaredMethod("finishControlProbe");
+        finish.setAccessible(true);
+        finish.invoke(controller);
+        verify(keyStore, never()).saveDeviceAddress(any());
+    }
+
+    @Test
+    public void missingStoredKeysDoNotReplaceDefaultDevice() throws Exception {
+        SmoovKeyStore keyStore = mock(SmoovKeyStore.class);
+        when(keyStore.isPinConfigured()).thenReturn(true);
+        set("keyStore", keyStore);
+        set("puAddress", "02:00:00:00:00:01");
+        set("cuGatt", null);
+        assertTrue(controller.setControlEndpointAddress("02:00:00:00:00:02"));
+        Method finish = controller.getClass().getDeclaredMethod("finishControlProbe");
+        finish.setAccessible(true);
+        finish.invoke(controller);
+        verify(keyStore, never()).saveControlAddress(any(), any());
+        verify(keyStore, never()).saveDeviceAddress(any());
     }
 
     @Test
@@ -306,6 +372,55 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
+    public void releaseCancelsHeldWakeSpeedButNotWakeConfirmation() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(1, true, true));
+        assertTrue(controller.isWakeSpeedStepPending());
+
+        controller.cancelQueuedSpeedSteps(true);
+        assertFalse(controller.isWakeSpeedStepPending());
+        assertTrue(controller.isWakeConfirmationPending());
+    }
+
+    @Test
+    public void stopCancelsQueuedWakeAndItsPendingSpeed() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        long now = startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(1, true));
+
+        assertTrue(controller.stop32(false));
+        assertFalse(controller.isWakeConfirmationPending());
+        assertFalse(controller.isWakeSpeedStepPending());
+        byte[] first = session.nextRequest(now);
+        assertNotNull(first);
+        assertEquals(0xF2, first[5] & 0xFF);
+    }
+
+    @Test
+    public void stopWaitsForWakeAlreadyInFlightWithoutSendingItsSpeed() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        long now = startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(1, true));
+        byte[] wake = session.nextRequest(now);
+        assertNotNull(wake);
+
+        assertTrue(controller.stop32(false));
+        assertFalse(controller.isWakeSpeedStepPending());
+        assertNull(session.nextRequest(now + 1_000));
+        session.handleIncoming(new byte[] {1, wake[1], 1, 4, 1, (byte) 0xFF, 0}, now);
+        byte[] first = session.nextRequest(now + SmoovControlUnitSession.LOOP_STEP_INTERVAL_MS);
+        assertNotNull(first);
+        assertEquals(0xF2, first[5] & 0xFF);
+    }
+
+    @Test
     public void manualSpeedStepStillQueuesExactlyOneSpeedImpulse() throws Exception {
         SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
         session.start(0);
@@ -317,6 +432,87 @@ public class SmoovBleControllerQueueTest {
         assertNotNull(speed);
         assertEquals(SmoovProtocol.PID_REMOTE_SPEED_STEP, speed[5]);
         assertArrayEquals(new byte[] {1}, Arrays.copyOfRange(speed, 6, speed.length));
+    }
+
+    @Test
+    public void releaseCancelsOnlyRepeatedStepsAndStopCancelsAllQueuedSteps() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        session.start(0);
+        set("cuPaired", true);
+        set("controlSession", session);
+
+        assertTrue(controller.stepSpeed32(-1, false, true));
+        assertTrue(controller.stepSpeed32(1));
+        controller.cancelQueuedSpeedSteps(true);
+        assertTrue(session.hasInjectedCommands());
+        assertTrue(controller.stepSpeed32(-1));
+        assertTrue(controller.stop32(false));
+
+        byte[] stop = session.nextRequest(1_000);
+        assertNotNull(stop);
+        assertEquals(0xF2, stop[5] & 0xFF);
+    }
+
+    @Test
+    public void heldSpeedNeverBuildsAQueueAndTapsHaveAVisibleLimit() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        session.start(0);
+        set("cuPaired", true);
+        set("controlSession", session);
+
+        assertTrue(controller.stepSpeed32(1, false, true));
+        assertTrue(controller.stepSpeed32(1, false, true));
+        byte[] one = session.nextRequest(1_000);
+        assertNotNull(one);
+        assertFalse(session.hasInjectedCommands());
+        for (int i = 0; i < 8; i++) assertTrue(controller.stepSpeed32(1));
+        assertFalse(controller.stepSpeed32(1));
+    }
+
+    @Test
+    public void releaseDropsARepeatedSpeedBeforeGattStarts() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        session.start(0);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(1, false, true));
+        byte[] speed = session.nextRequest(1_000);
+        Method send = controller.getClass().getDeclaredMethod("sendControlSessionPacket",
+                byte[].class, String.class);
+        send.setAccessible(true);
+        set("writeQueuePaused", true);
+        assertTrue((Boolean) send.invoke(controller, speed, "test"));
+        shadowOf(writer.getLooper()).idle();
+        callback("cuDiagnosticCallback").onCharacteristicWrite(cu, cuCharacteristic, 0);
+        shadowOf(writer.getLooper()).idle();
+        controller.cancelQueuedSpeedSteps(true);
+        set("writeQueuePaused", false);
+        Method startNextWrite = controller.getClass().getDeclaredMethod("startNextWrite");
+        startNextWrite.setAccessible(true);
+        startNextWrite.invoke(controller);
+        verify(cu, never()).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertNotNull(session.nextRequest(android.os.SystemClock.elapsedRealtime() + 1_000));
+    }
+
+    @Test
+    public void releaseDoesNotCancelASpeedThatStartedGatt() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        session.start(0);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(-1, false, true));
+        byte[] speed = session.nextRequest(1_000);
+        Method send = controller.getClass().getDeclaredMethod("sendControlSessionPacket",
+                byte[].class, String.class);
+        send.setAccessible(true);
+        assertTrue((Boolean) send.invoke(controller, speed, "test"));
+        shadowOf(writer.getLooper()).idle();
+        controller.cancelQueuedSpeedSteps(true);
+
+        verify(cu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertNull(session.nextRequest(10_000));
+        session.handleIncoming(new byte[] {1, speed[1], 1, 4, 1, (byte) 0xFF, 0}, 1_000);
+        assertNotNull(session.nextRequest(1_000 + SmoovControlUnitSession.SPEED_ACK_GAP_MS));
     }
 
     @After
@@ -546,6 +742,7 @@ public class SmoovBleControllerQueueTest {
 
     @Test
     public void manualDisconnectReadsErrorOnF6OnlyAfterConfirmedDisconnect() throws Exception {
+        List<byte[]> writes = capturePuWrites();
         List<String> diagnostics = new ArrayList<>();
         controller.setStatusCallback(new SmoovBleController.StatusCallback() {
             @Override
@@ -564,6 +761,11 @@ public class SmoovBleControllerQueueTest {
         idleWriter();
         verify(cu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
         verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        finishPuWrite();
+        finishPuWrite();
+        assertEquals(3, writes.size());
+        assertEquals(0x7f, writes.get(2)[4] & 0xff);
+        assertEquals(0x11, writes.get(2)[5] & 0xff);
 
         int tid = (int) get("postDisconnectErrorTid");
         dispatchPuError((tid + 1) & 0xFF);
@@ -584,6 +786,9 @@ public class SmoovBleControllerQueueTest {
 
     @Test
     public void failedOrStaleControlDisconnectDoesNotReadErrorOnF6() throws Exception {
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        set("puEncryptor", encryptor);
         enqueueSession(0x81);
         controller.stopControlEndpointSession();
         BluetoothGatt replacement = mock(BluetoothGatt.class);
@@ -591,13 +796,17 @@ public class SmoovBleControllerQueueTest {
         callback("cuDiagnosticCallback").onConnectionStateChange(cu, 0, 0);
         idleMain();
         idleWriter();
-        verify(pu, never()).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        verify(encryptor, never()).encryptPacket(org.mockito.ArgumentMatchers.argThat(
+                packet -> packet.length >= 6 && packet[2] == 5 && packet[3] == 1
+                        && packet[4] == 0x7f && packet[5] == 0x11));
 
         set("cuGatt", cu);
         callback("cuDiagnosticCallback").onConnectionStateChange(cu, 133, 0);
         idleMain();
         idleWriter();
-        verify(pu, never()).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        verify(encryptor, never()).encryptPacket(org.mockito.ArgumentMatchers.argThat(
+                packet -> packet.length >= 6 && packet[2] == 5 && packet[3] == 1
+                        && packet[4] == 0x7f && packet[5] == 0x11));
     }
 
     @Test
@@ -622,6 +831,7 @@ public class SmoovBleControllerQueueTest {
 
     @Test
     public void postDisconnectErrorReadsAreSequentialAndBounded() throws Exception {
+        List<byte[]> writes = capturePuWrites();
         List<String> diagnostics = new ArrayList<>();
         controller.setStatusCallback(new SmoovBleController.StatusCallback() {
             @Override
@@ -630,16 +840,23 @@ public class SmoovBleControllerQueueTest {
             }
         });
         enqueueSession(0x81);
+        idleWriter();
         controller.stopControlEndpointSession();
         callback("cuDiagnosticCallback").onConnectionStateChange(cu, 0, 0);
         idleMain();
         idleWriter();
         BluetoothGattCharacteristic puCharacteristic = (BluetoothGattCharacteristic) get("puWriteChar");
+        assertEquals(1, writes.size());
+        finishPuWrite();
+        finishPuWrite();
+        assertEquals(3, writes.size());
+        assertEquals(0x7f, writes.get(2)[4] & 0xff);
+        assertEquals(0x11, writes.get(2)[5] & 0xff);
 
         int firstTid = (int) get("postDisconnectErrorTid");
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(4));
         idleWriter();
-        verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(3, writes.size());
         callback("puGattCallback").onCharacteristicWrite(pu, puCharacteristic, 0);
         idleWriter();
         dispatchPuError(firstTid);
@@ -648,7 +865,9 @@ public class SmoovBleControllerQueueTest {
         for (int sample = 2; sample <= 3; sample++) {
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5));
             idleWriter();
-            verify(pu, times(sample)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+            assertEquals(sample + 2, writes.size());
+            assertEquals(0x7f, writes.get(sample + 1)[4] & 0xff);
+            assertEquals(0x11, writes.get(sample + 1)[5] & 0xff);
             int tid = (int) get("postDisconnectErrorTid");
             assertTrue(tid >= 0);
             assertTrue(tid != firstTid);
@@ -663,11 +882,12 @@ public class SmoovBleControllerQueueTest {
         assertTrue(diagnostics.stream().anyMatch(s -> s.contains("späterer Zustand unbekannt")));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15));
         idleWriter();
-        verify(pu, times(3)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(5, writes.size());
     }
 
     @Test
     public void postDisconnectFollowUpStopsWhenF6Disconnects() throws Exception {
+        List<byte[]> writes = capturePuWrites();
         List<String> errors = new ArrayList<>();
         controller.setStatusCallback(new SmoovBleController.StatusCallback() {
             @Override
@@ -676,11 +896,17 @@ public class SmoovBleControllerQueueTest {
             }
         });
         enqueueSession(0x81);
+        idleWriter();
         controller.stopControlEndpointSession();
         callback("cuDiagnosticCallback").onConnectionStateChange(cu, 0, 0);
         idleMain();
         idleWriter();
         BluetoothGattCharacteristic puCharacteristic = (BluetoothGattCharacteristic) get("puWriteChar");
+        finishPuWrite();
+        finishPuWrite();
+        assertEquals(3, writes.size());
+        assertEquals(0x7f, writes.get(2)[4] & 0xff);
+        assertEquals(0x11, writes.get(2)[5] & 0xff);
         int tid = (int) get("postDisconnectErrorTid");
         callback("puGattCallback").onCharacteristicWrite(pu, puCharacteristic, 0);
         idleWriter();
@@ -693,11 +919,14 @@ public class SmoovBleControllerQueueTest {
         assertTrue(errors.stream().anyMatch(s -> s.contains("Nachbeobachtung abgebrochen")));
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15));
         idleWriter();
-        verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(3, writes.size());
     }
 
     @Test
     public void postDisconnectErrorReadReportsUnavailableF6() throws Exception {
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        set("puEncryptor", encryptor);
         List<String> errors = new ArrayList<>();
         controller.setStatusCallback(new SmoovBleController.StatusCallback() {
             @Override
@@ -711,7 +940,9 @@ public class SmoovBleControllerQueueTest {
         callback("cuDiagnosticCallback").onConnectionStateChange(cu, 0, 0);
         idleMain();
         idleWriter();
-        verify(pu, never()).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        verify(encryptor, never()).encryptPacket(org.mockito.ArgumentMatchers.argThat(
+                packet -> packet.length >= 6 && packet[2] == 5 && packet[3] == 1
+                        && packet[4] == 0x7f && packet[5] == 0x11));
         assertTrue(errors.stream().anyMatch(s -> s.contains("F6-AES-Verbindung nicht bereit")));
     }
 
@@ -927,6 +1158,486 @@ public class SmoovBleControllerQueueTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
         assertTrue(!controller.isDriveSettingsReadPending());
         assertTrue(errors.get(0).contains("keine passende Antwort"));
+    }
+
+    @Test
+    public void mySettingsWriteRequiresCurrentMyAndVerifiedReadback() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onMySettingsWriteFinished(boolean success, String message) {
+                results.add(success);
+            }
+        });
+        byte[] before = {40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50};
+        assertTrue(controller.writeMyDriveSettings(55, 10, 85));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        int writeTid = (int) get("driveSettingsReadTid");
+        ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
+        verify(encryptor, times(4)).encryptPacket(packets.capture());
+        assertArrayEquals(new byte[]{1, (byte) writeTid, 5, 1, 1, 0x50,
+                0, 55, 16, 0, 38, 22, 45, 16, 0, 100, 0, 85}, packets.getAllValues().get(3));
+        dispatchDriveSetting((writeTid + 1) & 0xff, 0xff, new byte[]{0});
+        assertTrue(results.isEmpty());
+        dispatchDriveSetting(writeTid, 0xff, new byte[]{0});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52,
+                new byte[]{55, 16, 0, 38, 22, 45, 16, 0, 100, 0, 85});
+        assertTrue(results.isEmpty());
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        assertEquals(Arrays.asList(true), results);
+    }
+
+    @Test
+    public void activeProfileSettingsPreserveOtherParametersAndVerifyProfile() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onMySettingsWriteFinished(boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertFalse(controller.writeActiveDriveSettings(3, 55, null, null));
+        assertTrue(controller.writeActiveDriveSettings(3, null, 10, null, 50));
+        byte[] before = {40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50};
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        int tid = (int) get("driveSettingsReadTid");
+        ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
+        verify(encryptor, times(4)).encryptPacket(packets.capture());
+        assertArrayEquals(new byte[]{1, (byte) tid, 5, 1, 1, 0x50,
+                0, 40, 16, 0, 38, 22, 50, 16, 0, 100, 0, 50}, packets.getAllValues().get(3));
+        dispatchDriveSetting(tid, 0xff, new byte[]{0});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52,
+                new byte[]{40, 16, 0, 38, 22, 50, 16, 0, 100, 0, 50});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        assertEquals(Arrays.asList(true), results);
+
+        assertTrue(controller.writeActiveDriveSettings(3, null, 10, null));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{4});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{4});
+        assertEquals(Arrays.asList(true, false), results);
+        verify(encryptor, times(10)).encryptPacket(any());
+    }
+
+    @Test
+    public void mySettingsWriteRejectsOtherProfileAndMismatchedReadback() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onMySettingsWriteFinished(boolean success, String message) {
+                results.add(success);
+            }
+        });
+        byte[] before = {40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50};
+        assertTrue(controller.writeMyDriveSettings(55, null, null));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{4});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{4});
+        assertEquals(Arrays.asList(false), results);
+        assertTrue(controller.writeMyDriveSettings(55, null, null));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0xff, new byte[]{0});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, before);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        assertEquals(Arrays.asList(false, false), results);
+    }
+
+    @Test
+    public void mySettingsWriteRejectsInvalidSnapshotAndNack() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onMySettingsWriteFinished(boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeMyDriveSettings(55, null, null));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, new byte[11]);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        assertEquals(Arrays.asList(false), results);
+        assertFalse(controller.isDriveSettingsReadPending());
+        assertTrue(controller.writeMyDriveSettings(55, null, null));
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52,
+                new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0xff, new byte[]{(byte) 0x82});
+        assertEquals(Arrays.asList(false, false), results);
+        assertFalse(controller.isDriveSettingsReadPending());
+    }
+
+    @Test
+    public void mySettingsWriteRequiresStandby() {
+        assertFalse(controller.writeMyDriveSettings(55, null, null));
+        assertFalse(controller.isDriveSettingsReadPending());
+    }
+
+    @Test
+    public void tailLightPreservesOtherLedsAndWaitsForCorrelatedReadback() throws Exception {
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        List<Integer> states = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onTailLightStateChanged(int state, boolean pending) {
+                if (!pending) states.add(state);
+            }
+        });
+        assertTrue(controller.readTailLight());
+        int tid = (int) get("ledRequestTid");
+        dispatchLed((tid + 1) & 0xff, 0x12, 3);
+        assertTrue(states.isEmpty());
+        dispatchLed(tid, 0x12, 3);
+        assertTrue(controller.setTailLight(true));
+        tid = (int) get("ledRequestTid");
+        ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
+        verify(encryptor, times(2)).encryptPacket(packets.capture());
+        assertArrayEquals(new byte[]{1, (byte) tid, 5, 1, 3, 0x10, 7},
+                packets.getAllValues().get(1));
+        dispatchLed(tid, 0xff, 0);
+        tid = (int) get("ledRequestTid");
+        assertEquals(1, states.size());
+        dispatchLed(tid, 0x12, 7);
+        assertEquals(Arrays.asList(3, 7), states);
+    }
+
+    @Test
+    public void chargingLedPreservesTailAndDrivingBits() throws Exception {
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        assertTrue(controller.readTailLight());
+        dispatchLed((int) get("ledRequestTid"), 0x12, 6);
+        assertTrue(controller.setChargingLeds(true));
+        int tid = (int) get("ledRequestTid");
+        ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
+        verify(encryptor, times(2)).encryptPacket(packets.capture());
+        assertArrayEquals(new byte[]{1, (byte) tid, 5, 1, 3, 0x10, 7},
+                packets.getAllValues().get(1));
+        dispatchLed(tid, 0xff, 0);
+        dispatchLed((int) get("ledRequestTid"), 0x12, 7);
+        assertTrue(controller.setChargingLeds(false));
+    }
+
+    @Test
+    public void expiredQueuedLedWriteIsNotSentLater() throws Exception {
+        List<String> errors = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onError(String message) {
+                errors.add(message);
+            }
+        });
+        set("ledState", 0);
+        set("writeQueuePaused", true);
+        assertTrue(controller.setTailLight(true));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
+        resumeWriteQueue();
+        idleMain();
+        idleWriter();
+        verify(pu, never()).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(-1, get("ledState"));
+        assertTrue(errors.stream().anyMatch(s -> s.contains("keine passende Antwort")));
+    }
+
+    @Test
+    public void ledWriteStartsWithoutStandbyAndReportsGattFailure() throws Exception {
+        List<String> errors = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onError(String message) {
+                errors.add(message);
+            }
+        });
+        set("ledState", 0);
+        assertTrue(controller.setTailLight(true));
+        idleWriter();
+        verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        callback("puGattCallback").onCharacteristicWrite(
+                pu, (BluetoothGattCharacteristic) get("puWriteChar"), 133);
+        idleWriter();
+        idleMain();
+        assertEquals(-1, get("ledState"));
+        assertTrue(errors.stream().anyMatch(s -> s.contains("fehlgeschlagen")));
+    }
+
+    @Test
+    public void deviceTimesPreserveUnchangedValueAndVerifyReadback() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingWriteFinished(SmoovBleController.DeviceSetting setting,
+                                                     boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.INACTIVITY_TIMES, null, 20));
+        int readTid = (int) get("deviceSettingTid");
+        dispatchDeviceSetting(readTid + 1, 1, 0x82, new byte[]{0x1c, 0x20, 0x02, 0x58});
+        assertEquals(readTid, get("deviceSettingTid"));
+        dispatchDeviceSetting(readTid, 1, 0x82, new byte[]{0x1c, 0x20, 0x02, 0x58});
+        int writeTid = (int) get("deviceSettingTid");
+        ArgumentCaptor<byte[]> packets = ArgumentCaptor.forClass(byte[].class);
+        verify(encryptor, times(2)).encryptPacket(packets.capture());
+        assertArrayEquals(new byte[]{1, (byte) writeTid, 5, 1, 1, (byte) 0x80,
+                0x1c, 0x20, 0x04, (byte) 0xb0}, packets.getAllValues().get(1));
+        dispatchDeviceSetting(writeTid, 1, 0xff, new byte[]{0});
+        assertTrue(results.isEmpty());
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 1, 0x82,
+                new byte[]{0x1c, 0x20, 0x04, (byte) 0xb0});
+        assertEquals(Arrays.asList(true), results);
+    }
+
+    @Test
+    public void deviceSettingRejectsNackMismatchAndMissingStandby() throws Exception {
+        assertFalse(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingWriteFinished(SmoovBleController.DeviceSetting setting,
+                                                     boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 2, 0x22, new byte[]{0});
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 2, 0xff, new byte[]{(byte) 0x82});
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.MOUNTING_SIDE, 1, null));
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 1, 0x72, new byte[]{0});
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 1, 0xff, new byte[]{0});
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 1, 0x72, new byte[]{0});
+        assertEquals(Arrays.asList(false, false), results);
+        assertFalse(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.INACTIVITY_TIMES, 61, null));
+    }
+
+    @Test
+    public void deviceSettingDoesNotWriteIfStandbyIsLostDuringRead() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenReturn(new byte[20]);
+        set("puEncryptor", encryptor);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingWriteFinished(SmoovBleController.DeviceSetting setting,
+                                                     boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        int tid = (int) get("deviceSettingTid");
+        set("controlSession", null);
+        dispatchDeviceSetting(tid, 2, 0x22, new byte[]{0});
+        verify(encryptor, times(1)).encryptPacket(any());
+        assertEquals(Arrays.asList(false), results);
+    }
+
+    @Test
+    public void deviceSettingTimeoutReportsFailureAndAllowsAnotherRead() throws Exception {
+        List<String> errors = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingError(SmoovBleController.DeviceSetting setting, String message) {
+                errors.add(message);
+            }
+        });
+        assertTrue(controller.readDeviceSetting(SmoovBleController.DeviceSetting.BUZZER));
+        ((Runnable) get("deviceSettingTimeout")).run();
+        assertEquals(1, errors.size());
+        assertTrue(errors.get(0).contains("Zeitlimit"));
+        assertTrue(controller.readDeviceSetting(SmoovBleController.DeviceSetting.BUZZER));
+    }
+
+    @Test
+    public void queuedDeviceSettingWriteIsDiscardedAfterTimeout() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        finishPuWrite();
+        set("writeQueuePaused", true);
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 2, 0x22, new byte[]{0});
+        idleWriter();
+        ((Runnable) get("deviceSettingTimeout")).run();
+        resumeWriteQueue();
+        verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+    }
+
+    @Test
+    public void validDeviceSettingWriteStartsAndGattFailureIsReported() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingWriteFinished(SmoovBleController.DeviceSetting setting,
+                                                     boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        finishPuWrite();
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 2, 0x22, new byte[]{0});
+        idleWriter();
+        verify(pu, times(2)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        callback("puGattCallback").onCharacteristicWrite(pu,
+                (BluetoothGattCharacteristic) get("puWriteChar"), BluetoothGatt.GATT_FAILURE);
+        idleWriter();
+        idleMain();
+        assertEquals(Arrays.asList(false), results);
+    }
+
+    @Test
+    public void queuedDeviceSettingWriteIsDiscardedWhenStandbyIsLost() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onDeviceSettingWriteFinished(SmoovBleController.DeviceSetting setting,
+                                                     boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeDeviceSetting(SmoovBleController.DeviceSetting.BUZZER, 1, null));
+        finishPuWrite();
+        set("writeQueuePaused", true);
+        dispatchDeviceSetting((int) get("deviceSettingTid"), 2, 0x22, new byte[]{0});
+        idleWriter();
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_ON & 0xFF);
+        resumeWriteQueue();
+        idleMain();
+        verify(pu, times(1)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(Arrays.asList(false), results);
+    }
+
+    @Test
+    public void queuedMyWriteIsDiscardedIfStandbyChangesEvenWhenRestored() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("controlSession", session);
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onMySettingsWriteFinished(boolean success, String message) {
+                results.add(success);
+            }
+        });
+        assertTrue(controller.writeMyDriveSettings(55, null, null));
+        finishPuWrite();
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        finishPuWrite();
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52,
+                new byte[]{40, 16, 0, 38, 22, 45, 16, 0, 50, 0, 50});
+        finishPuWrite();
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_ON & 0xFF);
+        startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);
+        set("writeQueuePaused", true);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{5});
+        idleWriter();
+        resumeWriteQueue();
+        idleMain();
+        verify(pu, times(3)).writeCharacteristic(any(BluetoothGattCharacteristic.class));
+        assertEquals(Arrays.asList(false), results);
+    }
+
+    private List<byte[]> capturePuWrites() throws Exception {
+        SmoovEncryptor encryptor = mock(SmoovEncryptor.class);
+        when(encryptor.encryptPacket(any())).thenAnswer(invocation -> invocation.getArgument(0));
+        set("puEncryptor", encryptor);
+        List<byte[]> writes = new ArrayList<>();
+        when(pu.writeCharacteristic(any(BluetoothGattCharacteristic.class))).thenAnswer(invocation -> {
+            BluetoothGattCharacteristic characteristic = invocation.getArgument(0);
+            writes.add(characteristic.getValue().clone());
+            return true;
+        });
+        return writes;
+    }
+
+    private void finishPuWrite() throws Exception {
+        idleWriter();
+        callback("puGattCallback").onCharacteristicWrite(pu,
+                (BluetoothGattCharacteristic) get("puWriteChar"), BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+    }
+
+    private void resumeWriteQueue() throws Exception {
+        set("writeQueuePaused", false);
+        Method start = controller.getClass().getDeclaredMethod("startNextWrite");
+        start.setAccessible(true);
+        start.invoke(controller);
+    }
+
+    private void dispatchDeviceSetting(int tid, int service, int parameter, byte[] payload) throws Exception {
+        byte[] response = new byte[6 + payload.length];
+        response[0] = 1;
+        response[1] = (byte) tid;
+        response[2] = 1;
+        response[3] = 5;
+        response[4] = (byte) service;
+        response[5] = (byte) parameter;
+        System.arraycopy(payload, 0, response, 6, payload.length);
+        Method dispatch = controller.getClass().getDeclaredMethod("dispatchNotification", byte[].class, boolean.class);
+        dispatch.setAccessible(true);
+        dispatch.invoke(controller, response, false);
+    }
+
+    @Test
+    public void tailLightFailureClearsStateAndPreventsFurtherWrites() throws Exception {
+        assertTrue(controller.readTailLight());
+        dispatchLed((int) get("ledRequestTid"), 0x12, 1);
+        assertTrue(controller.setTailLight(true));
+        dispatchLed((int) get("ledRequestTid"), 0xff, 0x82);
+        assertEquals(-1, get("ledState"));
+        assertFalse(controller.setTailLight(false));
+    }
+
+    private void dispatchLed(int tid, int parameter, int value) throws Exception {
+        Method dispatch = controller.getClass().getDeclaredMethod("dispatchNotification", byte[].class, boolean.class);
+        dispatch.setAccessible(true);
+        dispatch.invoke(controller, new byte[]{1, (byte) tid, 1, 5, 3, (byte) parameter, (byte) value}, false);
     }
 
     private void dispatchDriveSetting(int tid, int parameter, byte[] payload) throws Exception {

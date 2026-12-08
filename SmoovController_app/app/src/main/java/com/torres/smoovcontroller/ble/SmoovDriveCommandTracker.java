@@ -13,6 +13,7 @@ final class SmoovDriveCommandTracker {
         final int serviceId;
         final int paramId;
         volatile boolean completed = false;
+        volatile boolean gattStarted = false;
 
         Request(int telegramId, int serviceId, int paramId) {
             this.telegramId = telegramId;
@@ -67,6 +68,31 @@ final class SmoovDriveCommandTracker {
         pending.remove(request.telegramId);
         request.completed = true;
         return true;
+    }
+
+    synchronized void cancelQueuedSpeed(int telegramId) {
+        Request request = pending.get(telegramId);
+        if (request != null
+                && request.serviceId == (SmoovProtocol.SERVICE_ID_DRIVE_CTRL & 0xFF)
+                && request.paramId == (SmoovProtocol.PID_REMOTE_SPEED_STEP & 0xFF)) {
+            remove(request);
+        }
+    }
+
+    synchronized void cancelQueuedWake(int telegramId) {
+        Request request = pending.get(telegramId);
+        if (request != null
+                && request.serviceId == (SmoovProtocol.SERVICE_ID_DRIVE_CTRL & 0xFF)
+                && request.paramId == (SmoovProtocol.PID_SYSTEM_MODE & 0xFF)) {
+            remove(request);
+        }
+    }
+
+    synchronized Request findSpeed(int telegramId) {
+        Request request = pending.get(telegramId);
+        return request != null
+                && request.serviceId == (SmoovProtocol.SERVICE_ID_DRIVE_CTRL & 0xFF)
+                && request.paramId == (SmoovProtocol.PID_REMOTE_SPEED_STEP & 0xFF) ? request : null;
     }
 
     synchronized boolean isPending(Request request) {
