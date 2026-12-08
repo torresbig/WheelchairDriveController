@@ -147,8 +147,10 @@ public final class SmoovControlUnitSession {
         pendingInjectedAckGapMs = LOOP_STEP_INTERVAL_MS;
         nextSendAt = nowMs + INIT_STEP_INTERVAL_MS;
         completedCycles = 0;
-        systemMode = -1;
-        modeRevision++;
+        synchronized (this) {
+            systemMode = -1;
+            modeRevision++;
+        }
         errorCode = -1;
         ledMask = -1;
         failureReason = null;
@@ -398,7 +400,7 @@ public final class SmoovControlUnitSession {
         return SmoovPacketBuilder.buildControlUnitAck(telegramId, sid);
     }
 
-    private void updateMode(int value) {
+    private synchronized void updateMode(int value) {
         if (value != systemMode) {
             systemMode = value;
             modeRevision++;

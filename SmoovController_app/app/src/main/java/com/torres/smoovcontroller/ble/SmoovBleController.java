@@ -63,6 +63,7 @@ public class SmoovBleController {
         default void onDriveSettingsReadStarted() {}
         default void onDriveSettingsRead(int profile, SmoovDriveSettings settings) {}
         default void onDriveSettingsReadFailed(String message) {}
+        default void onProfileSwitchFinished(boolean success, String message) {}
         default void onMySettingsWriteFinished(boolean success, String message) {}
         default void onDeviceSettingRead(DeviceSetting setting, byte[] value) {}
         default void onDeviceSettingWriteFinished(DeviceSetting setting, boolean success, String message) {}
@@ -229,6 +230,9 @@ public class SmoovBleController {
     private boolean controlUnitKeyAccepted = false;
     private PairingState lastReportedControlUnitPairingState;
     private final SmoovSocRequest socRequest = new SmoovSocRequest();
+    private final SmoovSocRequest batteryRefreshRequest = new SmoovSocRequest();
+    private final Runnable batteryRefreshTimeout = () -> failBatteryRefresh(
+            "Akkuaktualisierung: keine passende Antwort");
     private boolean switchingToControlEndpoint = false;
     private Runnable switchTimeoutRunnable;
     private enum ControlProbeStage { IDLE, CCCD, MTU, WRITE, WAIT_RESPONSE, ACK_WRITE, DONE }
@@ -269,10 +273,10 @@ public class SmoovBleController {
     private final Runnable speedPoll = this::requestCurrentSpeed;
     private final Runnable speedTimeout = () -> stopSpeedMonitoringWithMessage(
             "Keine passende Antwort auf die Geschwindigkeitsabfrage");
-    private enum DriveSettingsReadStage { IDLE, PROFILE, PARAMETERS, VERIFY_PROFILE, WRITE_MY }
+    private enum DriveSettingsReadStage { IDLE, PROFILE, PARAMETERS, VERIFY_PROFILE, WRITE_MY, WRITE_PROFILE, CONFIRM_PROFILE, WRITE_PROFILE_SETTINGS }
     private DriveSettingsReadStage driveSettingsReadStage = DriveSettingsReadStage.IDLE;
     private int driveSettingsReadTid = -1;
-    private enum MyWriteStage { IDLE, READ_BEFORE, VERIFY_AFTER }
+    private enum MyWriteStage { IDLE, READ_BEFORE, VERIFY_AFTER, SWITCH_READ_BEFORE, SWITCH_VERIFY_AFTER }
     private MyWriteStage myWriteStage = MyWriteStage.IDLE;
     private Integer mySupport;
     private Integer myStep;
@@ -281,6 +285,7 @@ public class SmoovBleController {
     private Integer myRamp;
     private int myTargetProfile = -1;
     private byte[] expectedMySettings;
+    private final byte[][] profileSnapshots = new byte[6][];
     private volatile SettingWriteGuard myWriteGuard;
     private int ledState = -1;
     private int ledRequestTid = -1;
@@ -292,6 +297,8 @@ public class SmoovBleController {
     private SmoovDriveSettings pendingDriveSettings;
     private final Runnable driveSettingsReadTimeout = () -> failDriveSettingsRead(
             driveSettingsReadStage == DriveSettingsReadStage.WRITE_MY
+                    || driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE
+                    || driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE_SETTINGS
                     ? "Fahrparameter: Zeitlimit überschritten; bereits gestarteter Write kann noch wirken, Gerätezustand prüfen"
                     : "Fahrparameter: keine passende Antwort innerhalb des Zeitlimits");
     public enum DeviceSetting {
@@ -392,6 +399,15 @@ public class SmoovBleController {
         }
 
         synchronized int start(PendingBleWrite write) {
+            if (!led && session != null) {
+                synchronized (session) {
+                    return startChecked(write);
+                }
+            }
+            return startChecked(write);
+        }
+
+        private int startChecked(PendingBleWrite write) {
             if (!active || SystemClock.elapsedRealtime() >= deadline ||
                     !puConnected || !puAesConfirmed || write.gatt != puGatt ||
                     (!led && (session == null || controlSession != session ||
@@ -586,6 +602,8 @@ public class SmoovBleController {
         cancelPostDisconnectErrorRead("F6 wird neu verbunden");
         packetBuilder.resetTelegramId();
         socRequest.reset();
+        clearBatteryRefresh();
+        Arrays.fill(profileSnapshots, null);
         notifyDiagnostic("GATT-Verbindungsversuch zur Power Unit " + redactAddress(puAddress));
         puConnected = false;
         puGattReady = false;
@@ -981,8 +999,10 @@ public class SmoovBleController {
         boolean wakeSpeedWasPending = pendingWakeSpeedDirection != 0;
         clearPendingWakeSpeedStep();
         mainHandler.removeCallbacks(controlSessionTick);
-        session.stop();
-        controlSession = null;
+        synchronized (session) {
+            session.stop();
+            controlSession = null;
+        }
         controlProbeCompleted = false;
         notifyError("32 Sitzung beendet: " + reason + ". Letzter Stand: " + session.describe());
         if (wakeWasPending) {
@@ -999,8 +1019,10 @@ public class SmoovBleController {
         if (session == null) return;
         clearPendingWakeSpeedStep();
         mainHandler.removeCallbacks(controlSessionTick);
-        session.stop();
-        controlSession = null;
+        synchronized (session) {
+            session.stop();
+            controlSession = null;
+        }
         controlProbeCompleted = false;
         notifyDiagnostic("32 Sitzung gestoppt (" + reason + "): " + session.describe());
         notifyWorkflowStatus("32 Sitzung gestoppt (" + reason + ").");
@@ -1098,6 +1120,7 @@ public class SmoovBleController {
         failDeviceSetting("F6 getrennt");
         stopSpeedMonitoringWithMessage("F6 getrennt");
         failDriveSettingsRead("F6 getrennt, Fahrparameter-Abfrage abgebrochen");
+        Arrays.fill(profileSnapshots, null);
         manualControlDisconnectGatt = null;
         cancelPostDisconnectErrorRead("Verbindung wird manuell getrennt");
         switchingToControlEndpoint = false;
@@ -1153,6 +1176,8 @@ public class SmoovBleController {
         lastReportedControlUnitPairingState = null;
         puAesConfirmed = false;
         socRequest.reset();
+        clearBatteryRefresh();
+        Arrays.fill(profileSnapshots, null);
         lastPuRequestSummary = null;
         lastPuRequestTelegramId = -1;
         if (aesConfirmationTimeoutRunnable != null) {
@@ -1352,7 +1377,30 @@ public class SmoovBleController {
             notifyError("Akkuabfrage erst nach bestätigter AES-Verbindung zum SMOOV verfügbar");
             return false;
         }
-        return sendEncryptedDeviceCommand(packetBuilder.buildReadSoc());
+        if (batteryRefreshRequest.isPending()) {
+            notifyError("Akkuaktualisierung läuft bereits");
+            return false;
+        }
+        byte[] request = packetBuilder.buildReadSoc();
+        batteryRefreshRequest.start(request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF);
+        if (!sendEncryptedDeviceCommand(request)) {
+            failBatteryRefresh("Akkuaktualisierung konnte nicht eingereiht werden");
+            return false;
+        }
+        mainHandler.postDelayed(batteryRefreshTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+        return true;
+    }
+
+    private void failBatteryRefresh(String message) {
+        if (!batteryRefreshRequest.isPending()) return;
+        clearBatteryRefresh();
+        notifyError(message);
+        if (statusCallback != null) statusCallback.onSocReadFailed(message);
+    }
+
+    private void clearBatteryRefresh() {
+        mainHandler.removeCallbacks(batteryRefreshTimeout);
+        batteryRefreshRequest.reset();
     }
 
     public boolean readTailLight() {
@@ -1606,6 +1654,31 @@ public class SmoovBleController {
         return driveSettingsReadStage != DriveSettingsReadStage.IDLE;
     }
 
+    public boolean hasDriveProfileSnapshot(int profile) {
+        return profile >= 2 && profile <= 5 && profileSnapshots[profile] != null;
+    }
+
+    public boolean switchDriveProfile(int profile) {
+        if (!hasDriveProfileSnapshot(profile)) {
+            notifyError("Profilwechsel nicht verfügbar: vollständiger Zielparametersatz wurde in dieser Verbindung nicht gelesen");
+            return false;
+        }
+        if (!isControlUnitInStandby() || !isAesCommunicationReady()
+                || isDriveSettingsReadPending() || myWriteStage != MyWriteStage.IDLE) {
+            notifyError("Profilwechsel nur bei bestätigtem Standby und freier Fahrparameter-Abfrage");
+            return false;
+        }
+        myTargetProfile = profile;
+        expectedMySettings = profileSnapshots[profile].clone();
+        myWriteGuard = new SettingWriteGuard(true);
+        myWriteStage = MyWriteStage.SWITCH_READ_BEFORE;
+        if (!readDriveSettings()) {
+            clearMyWrite();
+            return false;
+        }
+        return true;
+    }
+
     public boolean writeMyDriveSettings(Integer support, Integer step, Integer ramp) {
         return writeActiveDriveSettings(5, support, step, ramp);
     }
@@ -1676,8 +1749,28 @@ public class SmoovBleController {
     }
 
     private void finishMyWrite(boolean success, String message) {
+        boolean switching = myWriteStage == MyWriteStage.SWITCH_READ_BEFORE
+                || myWriteStage == MyWriteStage.SWITCH_VERIFY_AFTER;
+        if (!success) Arrays.fill(profileSnapshots, null);
         clearMyWrite();
-        if (statusCallback != null) statusCallback.onMySettingsWriteFinished(success, message);
+        if (statusCallback != null) {
+            if (switching) statusCallback.onProfileSwitchFinished(success, message);
+            else statusCallback.onMySettingsWriteFinished(success, message);
+        }
+    }
+
+    private boolean sendGuardedDriveSettingsWrite(DriveSettingsReadStage stage, byte parameter, byte[] payload) {
+        byte[] request = packetBuilder.buildPacket(SmoovProtocol.SERVICE_ID_DRIVE_CTRL, parameter, payload);
+        driveSettingsReadStage = stage;
+        driveSettingsReadTid = request[SmoovProtocol.POS_TELEGRAM_ID] & 0xFF;
+        myWriteGuard.arm();
+        if (!sendEncryptedDeviceCommand(request, null, myWriteGuard)) {
+            failDriveSettingsRead("Profilwechsel konnte nicht eingereiht werden");
+            return false;
+        }
+        mainHandler.removeCallbacks(driveSettingsReadTimeout);
+        mainHandler.postDelayed(driveSettingsReadTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
+        return true;
     }
 
     private boolean sendDriveSettingsRead(DriveSettingsReadStage stage, byte parameter) {
@@ -1695,6 +1788,13 @@ public class SmoovBleController {
 
     private void failDriveSettingsRead(String message) {
         if (driveSettingsReadStage == DriveSettingsReadStage.IDLE) return;
+        if ((driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE
+                || driveSettingsReadStage == DriveSettingsReadStage.CONFIRM_PROFILE
+                || driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE_SETTINGS
+                || myWriteStage == MyWriteStage.SWITCH_VERIFY_AFTER)
+                && !message.contains("Gerätezustand prüfen")) {
+            message += "; Profilwechsel möglicherweise teilweise ausgeführt, Gerätezustand prüfen";
+        }
         mainHandler.removeCallbacks(driveSettingsReadTimeout);
         driveSettingsReadStage = DriveSettingsReadStage.IDLE;
         driveSettingsReadTid = -1;
@@ -1706,7 +1806,15 @@ public class SmoovBleController {
     }
 
     private void handleDriveSettingsRead(byte parameter, byte[] payload) {
-        if (driveSettingsReadStage == DriveSettingsReadStage.PROFILE && parameter == 0x62) {
+        if (driveSettingsReadStage == DriveSettingsReadStage.CONFIRM_PROFILE && parameter == 0x62) {
+            if (payload.length != 1 || (payload[0] & 0xFF) != myTargetProfile || !isControlUnitInStandby()) {
+                failDriveSettingsRead("Profilwechsel nicht bestätigt oder Standby verloren; Gerätezustand prüfen");
+                return;
+            }
+            byte[] writePayload = new byte[expectedMySettings.length + 1];
+            System.arraycopy(expectedMySettings, 0, writePayload, 1, expectedMySettings.length);
+            sendGuardedDriveSettingsWrite(DriveSettingsReadStage.WRITE_PROFILE_SETTINGS, (byte) 0x50, writePayload);
+        } else if (driveSettingsReadStage == DriveSettingsReadStage.PROFILE && parameter == 0x62) {
             if (payload.length != 1 || (payload[0] & 0xFF) > 5) {
                 failDriveSettingsRead("Fahrprofil-Antwort ungültig");
                 return;
@@ -1732,6 +1840,17 @@ public class SmoovBleController {
             driveSettingsReadTid = -1;
             driveSettingsProfile = -1;
             pendingDriveSettings = null;
+            if (myWriteStage == MyWriteStage.SWITCH_READ_BEFORE) {
+                byte[] current = settings.toReadPayload();
+                if (profile == myTargetProfile || !isControlUnitInStandby()
+                        || current[1] != expectedMySettings[1] || current[2] != expectedMySettings[2]) {
+                    finishMyWrite(false, "Profilwechsel nicht möglich: Profil, Standby oder Höchstgeschwindigkeit stimmt nicht; keine Änderung gesendet");
+                    return;
+                }
+                sendGuardedDriveSettingsWrite(DriveSettingsReadStage.WRITE_PROFILE, (byte) 0x60,
+                        new byte[]{(byte) myTargetProfile});
+                return;
+            }
             if (myWriteStage == MyWriteStage.READ_BEFORE) {
                 if (profile != myTargetProfile || !isControlUnitInStandby()) {
                     finishMyWrite(false, "Fahrprofil hat sich geändert oder Standby ist nicht bestätigt; keine Änderung gesendet");
@@ -1758,11 +1877,20 @@ public class SmoovBleController {
                 mainHandler.postDelayed(driveSettingsReadTimeout, DRIVE_RESPONSE_TIMEOUT_MS);
                 return;
             }
-            if (myWriteStage == MyWriteStage.VERIFY_AFTER) {
+            if (myWriteStage == MyWriteStage.VERIFY_AFTER || myWriteStage == MyWriteStage.SWITCH_VERIFY_AFTER) {
                 boolean verified = profile == myTargetProfile && Arrays.equals(expectedMySettings, settings.toReadPayload());
                 finishMyWrite(verified, verified ? "Fahrparameter zurückgelesen"
                         : "Fahrparameter-Rücklesen stimmt nicht überein; Gerätezustand prüfen");
                 if (!verified) return;
+            }
+            if (profile >= 2 && profile <= 5) {
+                try {
+                    settings.toMyWritePayload(null, null, null);
+                    profileSnapshots[profile] = settings.toReadPayload();
+                } catch (IllegalArgumentException e) {
+                    profileSnapshots[profile] = null;
+                    notifyDiagnostic("Fahrprofil nicht für Wechsel vorgemerkt: unzulässiger Parametersatz");
+                }
             }
             if (statusCallback != null) statusCallback.onDriveSettingsRead(profile, settings);
         }
@@ -1867,6 +1995,7 @@ public class SmoovBleController {
             aesConfirmationTimeoutRunnable = () -> {
                 aesConfirmationTimeoutRunnable = null;
                 if (!puAesConfirmed && socRequest.isPending()) {
+                    socRequest.complete();
                     reportSocReadFailure("Keine Akku-Antwort innerhalb von 10 Sekunden. Bitte Verbindung prüfen und neu verbinden.");
                 }
             };
@@ -1999,6 +2128,7 @@ public class SmoovBleController {
                     lastReportedControlUnitPairingState = null;
                     clearControlProbe();
                     socRequest.reset();
+                    clearBatteryRefresh();
                     stopKeepAlive();
                     if (aesConfirmationTimeoutRunnable != null) {
                         pairingHandler.removeCallbacks(aesConfirmationTimeoutRunnable);
@@ -2872,6 +3002,16 @@ public class SmoovBleController {
                 if (acknowledgement != SmoovProtocol.ACK) {
                     failDriveSettingsRead("Fahrparameter-Anfrage abgelehnt (NACK "
                             + String.format("0x%02X", acknowledgement & 0xFF) + ")");
+                } else if (driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE) {
+                    sendDriveSettingsRead(DriveSettingsReadStage.CONFIRM_PROFILE, (byte) 0x61);
+                } else if (driveSettingsReadStage == DriveSettingsReadStage.WRITE_PROFILE_SETTINGS) {
+                    mainHandler.removeCallbacks(driveSettingsReadTimeout);
+                    driveSettingsReadStage = DriveSettingsReadStage.IDLE;
+                    driveSettingsReadTid = -1;
+                    myWriteStage = MyWriteStage.SWITCH_VERIFY_AFTER;
+                    if (!readDriveSettings() && myWriteStage != MyWriteStage.IDLE) {
+                        finishMyWrite(false, "Profil-Rücklesen konnte nicht gestartet werden; Gerätezustand prüfen");
+                    }
                 } else if (driveSettingsReadStage == DriveSettingsReadStage.WRITE_MY) {
                     mainHandler.removeCallbacks(driveSettingsReadTimeout);
                     driveSettingsReadStage = DriveSettingsReadStage.IDLE;
@@ -2958,6 +3098,10 @@ public class SmoovBleController {
                             + String.format("%02X", acknowledgement & 0xFF)
                             + "), TID=0x" + String.format("%02X", telegramId));
             if (!isControlUnit && acknowledgement != SmoovProtocol.ACK) {
+                if (serviceId == SmoovProtocol.SERVICE_ID_BAT_MGMT
+                        && batteryRefreshRequest.matchesResponse(telegramId, sourceId, destId)) {
+                    failBatteryRefresh("Akkuaktualisierung abgelehnt");
+                }
                 String lastRequest = lastPuRequestSummary;
                 int lastRequestTelegramId = lastPuRequestTelegramId;
                 String correlation = lastRequest == null
@@ -2969,7 +3113,7 @@ public class SmoovBleController {
                 Log.w(TAG, "NACK correlation: " + correlation);
                 if (!puAesConfirmed && lastRequestTelegramId == telegramId) {
                     if (serviceId == SmoovProtocol.SERVICE_ID_BAT_MGMT
-                            && socRequest.matchesTid(telegramId)) {
+                            && socRequest.matchesResponse(telegramId, sourceId, destId)) {
                         socRequest.complete();
                         if (aesConfirmationTimeoutRunnable != null) {
                             pairingHandler.removeCallbacks(aesConfirmationTimeoutRunnable);
@@ -3383,6 +3527,7 @@ public class SmoovBleController {
         if (payload.length < 1) return;
 
         if (paramId == SmoovProtocol.PID_SOC && payload.length >= 2) {
+            if (isControlUnit) return;
             if (!puAesConfirmed && puAesActive) {
                 if (isControlUnit || !socRequest.matchesResponse(telegramId, sourceId, destId)) {
                     notifyDiagnostic("SOC-Antwort ignoriert: TID oder Absender/Empfänger passt nicht zur initialen Abfrage");
@@ -3408,6 +3553,12 @@ public class SmoovBleController {
                 notifyWorkflowStatus("AES-Kommunikation bestätigt; Akkustand empfangen. Jetzt den Bedieneinheit-QR scannen.");
                 notifyDiagnostic("PU AES-Kommunikation durch gültige SOC-Antwort bestätigt");
                 notifyConnectionStateChanged();
+            } else if (!batteryRefreshRequest.matchesResponse(telegramId, sourceId, destId)) {
+                notifyDiagnostic("Nicht zugeordnete Akkuantwort ignoriert");
+                return;
+            } else {
+                mainHandler.removeCallbacks(batteryRefreshTimeout);
+                batteryRefreshRequest.reset();
             }
             lastPowerUnitSoc = payload[0] & 0xFF;
             lastControlUnitSoc = payload[1] & 0xFF;
@@ -4038,7 +4189,12 @@ public class SmoovBleController {
         if (write.serviceId != (SmoovProtocol.SERVICE_ID_BAT_MGMT & 0xFF)
                 || write.paramId != (SmoovProtocol.PID_READ_SOC & 0xFF)) return;
         mainHandler.post(() -> {
-            if (write.gatt != puGatt || !socRequest.matchesTid(write.telegramId) || puAesConfirmed) return;
+            if (write.gatt != puGatt) return;
+            if (puAesConfirmed && batteryRefreshRequest.matchesTid(write.telegramId)) {
+                failBatteryRefresh("Akkuaktualisierung konnte über BLE nicht gesendet werden");
+                return;
+            }
+            if (!socRequest.matchesTid(write.telegramId) || puAesConfirmed) return;
             socRequest.complete();
             if (aesConfirmationTimeoutRunnable != null) {
                 pairingHandler.removeCallbacks(aesConfirmationTimeoutRunnable);

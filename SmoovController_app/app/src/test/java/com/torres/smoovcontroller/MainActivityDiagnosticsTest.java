@@ -48,9 +48,282 @@ import com.torres.smoovcontroller.ble.SmoovKeyStore;
 import com.torres.smoovcontroller.ble.SmoovDriveSettings;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk = 34)
+@Config(sdk = 34, qualifiers = "de")
 @LooperMode(LooperMode.Mode.PAUSED)
 public class MainActivityDiagnosticsTest {
+    @Test
+    @Config(sdk = 32)
+    public void languageChangeRequiresConfirmationAndSelectsEnglish() {
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                androidx.core.os.LocaleListCompat.getEmptyLocaleList());
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        activity.findViewById(R.id.btnLanguage).performClick();
+        AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        choices.getListView().performItemClick(choices.getListView().getChildAt(1), 1,
+                choices.getListView().getItemIdAtPosition(1));
+        AlertDialog warning = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(((TextView) warning.findViewById(android.R.id.message)).getText()
+                .toString().contains("Verbindung getrennt"));
+        warning.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        assertTrue(androidx.appcompat.app.AppCompatDelegate.getApplicationLocales().isEmpty());
+
+        activity.findViewById(R.id.btnLanguage).performClick();
+        choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        choices.getListView().performItemClick(choices.getListView().getChildAt(1), 1,
+                choices.getListView().getItemIdAtPosition(1));
+        warning = (AlertDialog) ShadowDialog.getLatestDialog();
+        warning.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("en", androidx.appcompat.app.AppCompatDelegate.getApplicationLocales().get(0).getLanguage());
+        lifecycle.destroy();
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                androidx.core.os.LocaleListCompat.getEmptyLocaleList());
+    }
+
+    @Test
+    @Config(sdk = 34)
+    public void languageChangeOnCurrentAndroid() {
+        languageChangeRequiresConfirmationAndSelectsEnglish();
+    }
+
+    @Test
+    @Config(sdk = 32)
+    public void languageCanBeChangedBackToGermanAndSurvivesActivityRecreation() {
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                androidx.core.os.LocaleListCompat.forLanguageTags("en"));
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        activity.findViewById(R.id.btnLanguage).performClick();
+        AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        choices.getListView().performItemClick(choices.getListView().getChildAt(0), 0,
+                choices.getListView().getItemIdAtPosition(0));
+        AlertDialog warning = (AlertDialog) ShadowDialog.getLatestDialog();
+        warning.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        lifecycle.destroy();
+
+        ActivityController<MainActivity> recreated = Robolectric.buildActivity(MainActivity.class).setup();
+        assertEquals("de", androidx.appcompat.app.AppCompatDelegate.getApplicationLocales().get(0).getLanguage());
+        assertEquals("Menü", ((Button) recreated.get().findViewById(R.id.btnOpenSettings)).getText().toString());
+        recreated.destroy();
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                androidx.core.os.LocaleListCompat.getEmptyLocaleList());
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    public void englishShowsTranslatedControlsAndSafetyWarning() {
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+                androidx.core.os.LocaleListCompat.getEmptyLocaleList());
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        assertEquals("Menu", ((Button) activity.findViewById(R.id.btnOpenSettings)).getText().toString());
+        assertEquals("Controls disconnected",
+                ((TextView) activity.findViewById(R.id.tvCockpitStatus)).getText().toString());
+        activity.findViewById(R.id.btnOpenSettings).performClick();
+        assertEquals("Language", ((Button) activity.findViewById(R.id.btnLanguage)).getText().toString());
+        assertTrue(activity.getString(R.string.drive_safety_warning).contains("not an emergency stop"));
+        assertTrue(activity.getString(R.string.repair_control_warning).contains("previous pairing"));
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void profileSwitchRequiresKnownSnapshotAndConfirmation() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.hasDriveProfileSnapshot(3)).thenReturn(true);
+        when(controller.switchDriveProfile(3)).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field profile = MainActivity.class.getDeclaredField("currentProfile");
+        profile.setAccessible(true);
+        profile.setInt(activity, 5);
+        activity.findViewById(R.id.tvCockpitProfile).performClick();
+        AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        choices.getListView().performItemClick(choices.getListView().getChildAt(0), 0,
+                choices.getListView().getItemIdAtPosition(0));
+        AlertDialog confirmation = (AlertDialog) ShadowDialog.getLatestDialog();
+        confirmation.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller, never()).switchDriveProfile(anyInt());
+
+        activity.findViewById(R.id.tvCockpitProfile).performClick();
+        choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        choices.getListView().performItemClick(choices.getListView().getChildAt(0), 0,
+                choices.getListView().getItemIdAtPosition(0));
+        confirmation = (AlertDialog) ShadowDialog.getLatestDialog();
+        confirmation.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller).switchDriveProfile(3);
+        assertEquals(-1, profile.getInt(activity));
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void batteryRefreshesAndBecomesUnavailableWhenNoNewMeasurementArrives() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.isAesCommunicationReady()).thenReturn(true);
+        when(controller.readBattery()).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callbackField.get(activity)).onSocUpdate(60, 30);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(((TextView) activity.findViewById(R.id.tvCockpitBattery)).getText().toString().contains("60%"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        verify(controller, times(1)).readBattery();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        assertEquals("Akku: --", ((TextView) activity.findViewById(R.id.tvCockpitBattery)).getText().toString());
+        lifecycle.pause();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2));
+        verify(controller, times(1)).readBattery();
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void profileRefreshesAndBecomesUnavailableWithoutNewReading() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.isAesCommunicationReady()).thenReturn(true);
+        controllerField.set(activity, controller);
+        for (String name : new String[]{"speedMonitorAttempted", "ledReadAttempted"}) {
+            Field flag = MainActivity.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(activity, true);
+        }
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callbackField.get(activity))
+                .onDriveSettingsRead(3, new SmoovDriveSettings(new byte[11]));
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("Profil: ECO", ((TextView) activity.findViewById(R.id.tvCockpitProfile)).getText().toString());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        verify(controller, times(1)).readDriveSettings();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        assertEquals("Profil: --", ((TextView) activity.findViewById(R.id.tvCockpitProfile)).getText().toString());
+        lifecycle.pause();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(2));
+        verify(controller, times(1)).readDriveSettings();
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void automaticReconnectStopsAfterTenFailedAttemptsAndShowsError() throws Exception {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN,
+                        android.Manifest.permission.BLUETOOTH_CONNECT);
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        controllerField.set(activity, controller);
+        for (String name : new String[]{"foreground", "pinUnlocked", "autoConnectRequested"}) {
+            Field field = MainActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setBoolean(activity, true);
+        }
+        Field address = MainActivity.class.getDeclaredField("reconnectAddress");
+        address.setAccessible(true);
+        address.set(activity, "02:00:00:00:00:01");
+        Method schedule = MainActivity.class.getDeclaredMethod("scheduleReconnect");
+        schedule.setAccessible(true);
+        schedule.invoke(activity);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+        verify(controller, times(10)).connect("02:00:00:00:00:01");
+        assertTrue(((TextView) activity.findViewById(R.id.tvWorkflow)).getText()
+                .toString().contains("Wiederverbindung fehlgeschlagen"));
+        assertTrue(((TextView) activity.findViewById(R.id.tvCockpitStatus)).getText()
+                .toString().contains("Wiederverbindung fehlgeschlagen"));
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        verify(controller, times(10)).connect("02:00:00:00:00:01");
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void manualDisconnectCancelsPendingReconnect() throws Exception {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN,
+                        android.Manifest.permission.BLUETOOTH_CONNECT);
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.CONNECTED);
+        controllerField.set(activity, controller);
+        for (String name : new String[]{"foreground", "pinUnlocked", "autoConnectRequested", "autoControlRequested"}) {
+            Field field = MainActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setBoolean(activity, true);
+        }
+        Field address = MainActivity.class.getDeclaredField("reconnectAddress");
+        address.setAccessible(true);
+        address.set(activity, "02:00:00:00:00:01");
+        Method schedule = MainActivity.class.getDeclaredMethod("scheduleReconnect");
+        schedule.setAccessible(true);
+        schedule.invoke(activity);
+        Button connect = activity.findViewById(R.id.btnConnect);
+        connect.setEnabled(true);
+        connect.performClick();
+        verify(controller).disconnect();
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callbackField.get(activity))
+                .onConnectionStateChanged(SmoovBleController.ConnectionState.DISCONNECTED);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        verify(controller, never()).connect(anyString());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void replacingControlPairingWarnsThatPreviousPairingMayStopWorking() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.canScanControlUnitQrCode()).thenReturn(true);
+        when(controller.hasControlUnitKey()).thenReturn(true);
+        controllerField.set(activity, controller);
+        Button pairing = activity.findViewById(R.id.btnPairControlUnit);
+        pairing.setEnabled(true);
+        pairing.performClick();
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(((TextView) dialog.findViewById(android.R.id.message)).getText()
+                .toString().contains("bisherige Kopplung"));
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
     @Test
     public void errorsAreVisibleInCockpitAndSettings() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
@@ -145,7 +418,7 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
-    @Config(qualifiers = "w320dp-h480dp-xhdpi")
+    @Config(qualifiers = "de-w320dp-h480dp-xhdpi")
     public void cockpitKeepsControlsVisibleOnSmallScreenWithLargeText() {
         android.content.res.Resources resources = org.robolectric.RuntimeEnvironment.getApplication().getResources();
         android.content.res.Configuration original = new android.content.res.Configuration(resources.getConfiguration());

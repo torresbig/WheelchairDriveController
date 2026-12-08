@@ -24,7 +24,7 @@
             android:id="@+id/btnBackToCockpit"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Zurück zur Steuerung" />
+            android:text="@string/return_to_control" />
 
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
@@ -42,7 +42,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Geräteeinstellungen"
+            android:text="@string/device_settings"
             android:textSize="20sp"
             android:textStyle="bold" />
 
@@ -51,47 +51,47 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Rücklicht: --" />
+            android:text="@string/rear_light_unavailable" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnChargingLeds"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Lade-LEDs: --" />
+            android:text="@string/charging_leds_unavailable" />
 
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Neue Geräte- und Fahrparameter-Einstellungen sind noch nicht am Antrieb getestet. Änderungen nur am gesicherten Werkstattaufbau prüfen."
+            android:text="@string/settings_testing_warning"
             android:textColor="#FFB4AB" />
 
         <TextView
             android:id="@+id/tvDeviceSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Geräteeinstellungen: nicht gelesen" />
+            android:text="@string/settings_not_read" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnBuzzerSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Signaltöne" />
+            android:text="@string/buzzer" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnMountingSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Montageseite" />
+            android:text="@string/mounting_side" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnTimeoutSettings"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Standby- und Abschaltzeit" />
+            android:text="@string/standby_shutdown_time" />
 
         </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -112,7 +112,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="App-Einstellungen"
+            android:text="@string/app_settings"
             android:textSize="20sp"
             android:textStyle="bold" />
 
@@ -120,13 +120,19 @@
             android:id="@+id/btnPersonalData"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Persönliche Daten" />
+            android:text="@string/personal_data" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSpeedUnit"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Geschwindigkeitseinheit" />
+            android:text="@string/speed_unit" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/btnLanguage"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/language" />
 
         </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -143,7 +149,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp"
-            android:text="BLE-Steuerung und Gerätestatus"
+            android:text="@string/ble_control_status"
             android:textSize="14sp" />
 
         <com.google.android.material.card.MaterialCardView
@@ -163,7 +169,7 @@
                     android:id="@+id/tvStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Status: Getrennt"
+                    android:text="@string/status_disconnected"
                     android:textSize="20sp"
                     android:textStyle="bold" />
 
@@ -172,7 +178,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Über BLE verbinden und den Antriebs-QR scannen."
+                    android:text="@string/connect_and_scan"
                     android:textSize="14sp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -193,7 +199,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Verbindung und Pairing"
+                    android:text="@string/connection_pairing"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -201,14 +207,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="Bluetooth-Adresse des Antriebs"
+                    android:text="@string/power_bluetooth_address"
                     android:textStyle="bold" />
 
                 <EditText
                     android:id="@+id/etDeviceMac"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="Bluetooth-Adresse"
+                    android:hint="@string/bluetooth_address"
                     android:inputType="textCapCharacters"
                     android:singleLine="true" />
 
@@ -216,34 +222,34 @@
                     android:id="@+id/btnFindPowerUnit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Antrieb suchen" />
+                    android:text="@string/find_power_unit" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnFindControlUnit"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Bedieneinheit suchen" />
+                    android:text="@string/find_control_unit" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnConnect"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Verbinden" />
+                    android:text="@string/connect" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnScanPowerUnitQr"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Antriebs-QR scannen" />
+                    android:text="@string/scan_power_qr" />
 
                 <TextView
                     android:id="@+id/tvBattery"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Akku: noch keine Messung"
+                    android:text="@string/battery_not_measured"
                     android:textSize="16sp"
                     android:textStyle="bold" />
 
@@ -252,12 +258,12 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="QR-Code der Bedieneinheit scannen" />
+                    android:text="@string/scan_control_qr" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Der abgeleitete Bedieneinheit-Key wird nach bestätigtem Write verschlüsselt auf diesem Gerät gespeichert."
+                    android:text="@string/control_key_storage"
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -265,21 +271,21 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Bedieneinheit-Sitzung starten / wiederverbinden" />
+                    android:text="@string/start_control_session" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnControlPairingProbe"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="32-Pairing-Test manuell starten" />
+                    android:text="@string/start_pairing_test" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnStopControlSession"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Bedieneinheit-Sitzung beenden" />
+                    android:text="@string/end_control_session" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -299,7 +305,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Fahrstatus"
+                    android:text="@string/drive_status"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -308,7 +314,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="Geschwindigkeit: --"
+                    android:text="@string/speed_unavailable"
                     android:textSize="16sp" />
 
                 <TextView
@@ -316,7 +322,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Bedieneinheit-Modus: noch nicht gelesen"
+                    android:text="@string/control_mode_not_read"
                     android:textSize="14sp" />
 
                 <TextView
@@ -324,7 +330,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Fahrprofil: noch nicht gelesen"
+                    android:text="@string/drive_profile_not_read"
                     android:textSize="14sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -332,7 +338,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Aktives Fahrprofil bearbeiten" />
+                    android:text="@string/edit_active_profile" />
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -345,7 +351,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:enabled="false"
-                        android:text="Speed lesen" />
+                        android:text="@string/read_speed" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnReadDriveSettings"
@@ -353,7 +359,7 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:enabled="false"
-                        android:text="Fahrprofil lesen" />
+                        android:text="@string/read_drive_profile" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -367,14 +373,14 @@
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
                         android:enabled="false"
-                        android:text="Fehlerstatus lesen" />
+                        android:text="@string/read_error_status" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btnEbePairingHelp"
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="Pairing-Hilfe" />
+                        android:text="@string/pairing_help" />
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -395,7 +401,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Manuelle Steuerung"
+                    android:text="@string/manual_control"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -404,7 +410,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Aus Standby aufwecken" />
+                    android:text="@string/wake_from_standby" />
 
                 <androidx.appcompat.widget.SwitchCompat
                     android:id="@+id/switchAutoWake"
@@ -412,12 +418,12 @@
                     android:layout_height="wrap_content"
                     android:checked="false"
                     android:visibility="gone"
-                    android:text="Vor Speed-Schritt automatisch aufwecken" />
+                    android:text="@string/auto_wake_before_speed" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Im Standby zweimal Plus drücken oder Stopp halten, um aufzuwecken."
+                    android:text="@string/standby_wake_help"
                     android:textSize="12sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -425,13 +431,13 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:enabled="false"
-                    android:text="Langer Druck: Standby" />
+                    android:text="@string/long_press_standby" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Die Steuerung ist nicht sicherheitszertifiziert; Stopp ist kein Not-Aus. Tests nur mit gesichertem Antriebsrad und ohne Person im Rollstuhl."
+                    android:text="@string/drive_safety_warning"
                     android:textColor="#B00020"
                     android:textSize="12sp"
                     android:textStyle="bold" />
@@ -453,7 +459,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Diagnose"
+                    android:text="@string/diagnostics"
                     android:textSize="18sp"
                     android:textStyle="bold" />
 
@@ -461,7 +467,7 @@
                     android:id="@+id/btnToggleDiagnostics"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Diagnose anzeigen" />
+                    android:text="@string/show_diagnostics" />
 
                 <LinearLayout
                     android:id="@+id/diagnosticsContent"
@@ -480,21 +486,21 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Kopieren" />
+                            android:text="@string/copy" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnLatestDiagnostics"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Neueste" />
+                            android:text="@string/newest" />
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnClearDiagnostics"
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Leeren" />
+                            android:text="@string/clear" />
                     </LinearLayout>
 
                     <ScrollView
@@ -509,7 +515,7 @@
                             android:id="@+id/tvDiagnostics"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="Noch keine Diagnoseereignisse."
+                            android:text="@string/no_diagnostics"
                             android:textIsSelectable="true"
                             android:textSize="12sp" />
                     </ScrollView>

@@ -28,14 +28,14 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:enabled="false"
-            android:text="Licht: --" />
+            android:text="@string/light_unavailable" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnOpenSettings"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Menü"
-            android:contentDescription="Einstellungen und Verbindung öffnen" />
+            android:text="@string/menu"
+            android:contentDescription="@string/open_settings" />
     </LinearLayout>
 
     <TextView
@@ -44,7 +44,7 @@
         android:layout_height="wrap_content"
         android:ellipsize="end"
         android:maxLines="1"
-        android:text="Getrennt"
+        android:text="@string/disconnected"
         android:textColor="#D0DBE2"
         android:textSize="14sp" />
 
@@ -86,7 +86,7 @@
                 android:id="@+id/tvCockpitBattery"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Akku: --"
+                android:text="@string/battery_unavailable"
                 android:textColor="#FFFFFF"
                 android:textSize="16sp" />
 
@@ -107,7 +107,7 @@
                 android:gravity="center"
                 android:clickable="true"
                 android:focusable="true"
-                android:text="Profil: --"
+                android:text="@string/profile_unavailable"
                 android:textColor="#C8D9E2"
                 android:textSize="14sp" />
 
@@ -116,7 +116,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:enabled="false"
-                android:text="Stopp&#10;Halten: Standby"
+                android:text="@string/stop_hold_standby"
                 android:textAllCaps="false"
                 android:textColor="#FFFFFF"
                 app:backgroundTint="#343D46" />

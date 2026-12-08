@@ -25,12 +25,15 @@ import android.widget.Toast
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.os.ConfigurationCompat
+import androidx.core.os.LocaleListCompat
 import androidx.core.view.AccessibilityDelegateCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
@@ -80,6 +83,35 @@ class MainActivity : AppCompatActivity() {
     private val pinExecutor = Executors.newSingleThreadExecutor()
     private var pinUnlocked = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
+    private val batteryHandler = Handler(Looper.getMainLooper())
+    private val batteryStale = Runnable {
+        findViewById<TextView>(R.id.tvCockpitBattery).setText(R.string.battery_unavailable)
+        findViewById<TextView>(R.id.tvBattery).setText(R.string.battery_stale)
+    }
+    private val batteryPoll = object : Runnable {
+        override fun run() {
+            if (foreground && controller.isAesCommunicationReady) {
+                if (!controller.readBattery()) batteryStale.run()
+                batteryHandler.postDelayed(this, 60_000)
+            }
+        }
+    }
+    private val profileStale = Runnable {
+        currentProfile = -1
+        currentDriveSettings = null
+        findViewById<TextView>(R.id.tvCockpitProfile).setText(R.string.profile_unavailable)
+        findViewById<TextView>(R.id.tvDriveSettings).setText(R.string.profile_stale)
+        updateDriveControls()
+        updatePairingControls()
+    }
+    private val profilePoll = object : Runnable {
+        override fun run() {
+            if (foreground && controller.isAesCommunicationReady) {
+                if (!controller.isDriveSettingsReadPending) controller.readDriveSettings()
+                batteryHandler.postDelayed(this, 60_000)
+            }
+        }
+    }
     private var autoConnectRequested = false
     private var autoControlRequested = false
     private var hadControlConnection = false
@@ -102,7 +134,7 @@ class MainActivity : AppCompatActivity() {
             val address = reconnectAddress
             if (address == null) {
                 autoConnectRequested = false
-                findViewById<TextView>(R.id.tvWorkflow).text = "Keine Adresse für die Wiederverbindung vorhanden."
+                findViewById<TextView>(R.id.tvWorkflow).setText(R.string.reconnect_no_address)
             } else if (!controller.connect(address)) scheduleReconnect() else startConnectionWatchdog()
         }
     }
@@ -192,30 +224,45 @@ class MainActivity : AppCompatActivity() {
             val names = arrayOf("ECO", "TOUR", "SPORT", "MY")
             val values = intArrayOf(3, 2, 4, 5)
             val labels = names.mapIndexed { i, name ->
-                if (values[i] == currentProfile) "$name (aktiv)" else name
+                if (values[i] == currentProfile) getString(R.string.active_suffix, name) else name
             }.toTypedArray()
             AlertDialog.Builder(this)
-                .setTitle("Fahrprofil")
+                .setTitle(R.string.driving_profile)
                 .setItems(labels) { _, selected ->
                     if (values[selected] != currentProfile) {
-                        AlertDialog.Builder(this)
-                            .setTitle("Profilwechsel nicht verfügbar")
-                            .setMessage("Der vollständige Parametersatz des gewählten Profils ist nicht bekannt. " +
-                                "Zum Schutz bestehender Einstellungen wird nichts an den Antrieb gesendet.")
-                            .setPositiveButton("OK", null)
-                            .show()
+                        if (!controller.hasDriveProfileSnapshot(values[selected])) {
+                            AlertDialog.Builder(this)
+                                .setTitle(R.string.profile_switch_unavailable)
+                                .setMessage(R.string.profile_missing_settings)
+                                .setPositiveButton("OK", null)
+                                .show()
+                        } else {
+                            AlertDialog.Builder(this)
+                                .setTitle(R.string.profile_switch_question)
+                                .setMessage(R.string.profile_switch_warning)
+                                .setNegativeButton(R.string.cancel, null)
+                                .setPositiveButton(R.string.profile_switch) { _, _ ->
+                                    if (controller.switchDriveProfile(values[selected])) {
+                                        currentProfile = -1
+                                        currentDriveSettings = null
+                                        findViewById<TextView>(R.id.tvCockpitProfile).setText(R.string.profile_unavailable)
+                                        updateDriveControls()
+                                    }
+                                }
+                                .show()
+                        }
                     } else {
                         showActiveDriveSettingsDialog()
                     }
                 }
-                .setNegativeButton("Schließen", null)
+                .setNegativeButton(R.string.close, null)
                 .show()
         }
         findViewById<Button>(R.id.btnMySettings).setOnClickListener { showActiveDriveSettingsDialog() }
         findViewById<Button>(R.id.btnPersonalData).setOnClickListener { showPersonalDataDialog() }
         findViewById<Button>(R.id.btnSpeedUnit).setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("Geschwindigkeitseinheit")
+                .setTitle(R.string.speed_unit)
                 .setSingleChoiceItems(arrayOf("km/h", "mph"), if (speedInMph) 1 else 0) { dialog, selected ->
                     val mph = selected == 1
                     if (getSharedPreferences("display_settings", MODE_PRIVATE).edit()
@@ -224,10 +271,31 @@ class MainActivity : AppCompatActivity() {
                         updateSpeedDisplay()
                         dialog.dismiss()
                     } else {
-                        Toast.makeText(this, "Einheit konnte nicht gespeichert werden", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, R.string.unit_save_error, Toast.LENGTH_LONG).show()
                     }
                 }
-                .setNegativeButton("Abbrechen", null)
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+        }
+        findViewById<Button>(R.id.btnLanguage).setOnClickListener {
+            val tags = arrayOf("de", "en")
+            val current = AppCompatDelegate.getApplicationLocales()[0]?.language
+                ?: ConfigurationCompat.getLocales(resources.configuration)[0]?.language
+            AlertDialog.Builder(this)
+                .setTitle(R.string.language)
+                .setSingleChoiceItems(arrayOf("Deutsch", "English"), tags.indexOf(current)) { dialog, selected ->
+                    dialog.dismiss()
+                    if (tags[selected] == current) return@setSingleChoiceItems
+                    AlertDialog.Builder(this)
+                        .setTitle(R.string.language)
+                        .setMessage(R.string.language_warning)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.apply) { _, _ ->
+                            AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tags[selected]))
+                        }
+                        .show()
+                }
+                .setNegativeButton(R.string.cancel, null)
                 .show()
         }
 
@@ -239,7 +307,7 @@ class MainActivity : AppCompatActivity() {
             val scanTarget = qrTarget
             qrTarget = null
             if (scannedCode.isNullOrBlank()) {
-                findViewById<TextView>(R.id.tvWorkflow).text = "QR-Scan abgebrochen."
+                findViewById<TextView>(R.id.tvWorkflow).setText(R.string.qr_scan_cancelled)
                 addDiagnostic("QR-Scan abgebrochen (${scanTarget?.name ?: "Ziel unbekannt"})")
             } else {
                 addDiagnostic("QR-Scan-Ergebnis für ${scanTarget?.name ?: "unbekanntes Ziel"} erhalten; Inhalt verborgen")
@@ -251,22 +319,20 @@ class MainActivity : AppCompatActivity() {
                         }
                         try {
                             controller.setQrCode(scannedCode.trim())
-                            btnScanPowerUnitQr.text = "Antriebs-QR erfasst (erneut scannen)"
+                            btnScanPowerUnitQr.setText(R.string.power_qr_captured)
                         } catch (e: IllegalArgumentException) {
-                            findViewById<TextView>(R.id.tvWorkflow).text =
-                                "Antriebs-QR ungültig. Bitte QR-Code prüfen."
+                            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.power_qr_invalid)
                             addDiagnostic("PU-QR abgelehnt: Format ungültig; QR-Inhalt verborgen")
-                            Toast.makeText(this, "Ungültiger Antriebs-QR-Code", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, R.string.power_qr_invalid_short, Toast.LENGTH_LONG).show()
                         } catch (e: IllegalStateException) {
                             addDiagnostic("PU-QR konnte nicht gesetzt werden; Verbindung trennen und neu starten")
-                            Toast.makeText(this, "Bitte trennen und die Verbindung neu starten", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, R.string.restart_connection, Toast.LENGTH_LONG).show()
                         }
                     }
                     QrTarget.CONTROL_UNIT -> {
                         if (!controller.canScanControlUnitQrCode()) {
                             addDiagnostic("CU-QR verworfen: PU-AES/SOC-Bestätigung fehlt; QR nicht übertragen")
-                            findViewById<TextView>(R.id.tvWorkflow).text =
-                                "Bedieneinheit-QR noch nicht möglich. Erst verbinden, Antriebs-QR scannen und SOC-Bestätigung abwarten."
+                            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.control_qr_not_ready)
                             return@registerForActivityResult
                         }
                         val queued = controller.pairControlUnitQrCode(scannedCode.trim())
@@ -278,8 +344,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     null -> {
                         addDiagnostic("QR-Scan verworfen: kein Scan-Ziel registriert")
-                        findViewById<TextView>(R.id.tvWorkflow).text =
-                            "Scan verworfen: Bitte den passenden QR-Button in der App verwenden."
+                        findViewById<TextView>(R.id.tvWorkflow).setText(R.string.scan_wrong_target)
                     }
                 }
             }
@@ -288,7 +353,7 @@ class MainActivity : AppCompatActivity() {
             if (granted) {
                 launchQrScan()
             } else {
-                Toast.makeText(this, "Kamerazugriff wird zum QR-Scannen benötigt", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.camera_required, Toast.LENGTH_LONG).show()
             }
         }
 
@@ -311,14 +376,14 @@ class MainActivity : AppCompatActivity() {
             } else {
                 if (!hasBluetoothPermissions()) {
                     checkPermissions()
-                    Toast.makeText(this, "Bluetooth-Berechtigungen erteilen und erneut verbinden", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, R.string.bluetooth_permission_connect, Toast.LENGTH_LONG).show()
                     return@setOnClickListener
                 }
                 val address = etDeviceMac.text.toString()
                 val savedAddress = try {
                     controller.keyStore.loadDeviceAddress()
                 } catch (e: IllegalStateException) {
-                    tvStatus.text = "Gespeicherte Einrichtung konnte nicht gelesen werden."
+                    tvStatus.setText(R.string.saved_setup_read_error)
                     return@setOnClickListener
                 }
                 val connect = {
@@ -327,17 +392,17 @@ class MainActivity : AppCompatActivity() {
                     autoControlRequested = true
                     reconnectAttempts = 0
                     reconnectAddress = address
-                    tvBattery.text = "Akku: noch keine Messung"
-                    tvStatus.text = "Status: Verbinde mit SMOOV über BLE"
+                    tvBattery.setText(R.string.battery_not_measured)
+                    tvStatus.setText(R.string.connecting_power)
                     if (!controller.connect(address)) scheduleReconnect()
                     else startConnectionWatchdog()
                 }
                 if (savedAddress != null && !savedAddress.equals(address, ignoreCase = true)) {
                     AlertDialog.Builder(this)
-                        .setTitle("Anderen Antrieb einrichten?")
-                        .setMessage("Die bisherige Einrichtung bleibt gespeichert, bis die neue Verbindung bestätigt ist.")
-                        .setNegativeButton("Abbrechen", null)
-                        .setPositiveButton("Einrichten") { _, _ -> connect() }
+                        .setTitle(R.string.different_drive_question)
+                        .setMessage(R.string.different_drive_warning)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.setup) { _, _ -> connect() }
                         .show()
                 } else connect()
             }
@@ -345,20 +410,15 @@ class MainActivity : AppCompatActivity() {
 
         findViewById<Button>(R.id.btnEbePairingHelp).setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("Bedieneinheit ↔ Antrieb")
-                .setMessage(
-                    "Nach dem Scan des Bedieneinheit-QR sendet diese App den CU-Key über die " +
-                        "bestehende BLE-Verbindung zur Power Unit. Nach dem ACK kann die " +
-                            "32-Sitzung nach ausdrücklicher Bestätigung vorbereitet werden. " +
-                            "Die Fahrsteuerung ist nach gestarteter 32-Sitzung verfügbar."
-                )
+                .setTitle(R.string.control_pairing_title)
+                .setMessage(R.string.control_pairing_help)
                 .setPositiveButton("OK", null)
                 .show()
         }
 
         btnPairControlUnit.setOnClickListener {
             if (!controller.canScanControlUnitQrCode()) {
-                Toast.makeText(this, "Zuerst verbinden und den Antriebs-QR scannen", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.first_power_qr, Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             val scan = {
@@ -371,10 +431,10 @@ class MainActivity : AppCompatActivity() {
             }
             if (controller.hasControlUnitKey()) {
                 AlertDialog.Builder(this)
-                    .setTitle("Bedieneinheit neu koppeln?")
-                    .setMessage("Der vorhandene Schlüssel wird erst nach Bestätigung durch den Antrieb ersetzt.")
-                    .setNegativeButton("Abbrechen", null)
-                    .setPositiveButton("QR scannen") { _, _ -> scan() }
+                    .setTitle(R.string.repair_control_question)
+                    .setMessage(R.string.repair_control_warning)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.scan_qr) { _, _ -> scan() }
                     .show()
             } else {
                 scan()
@@ -382,7 +442,7 @@ class MainActivity : AppCompatActivity() {
         }
         btnScanPowerUnitQr.setOnClickListener {
             if (!controller.canScanPowerUnitQrCode()) {
-                Toast.makeText(this, "Erst BLE verbinden und GATT/Notifications abwarten", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.first_connect_gatt, Toast.LENGTH_LONG).show()
                 return@setOnClickListener
             }
             qrTarget = QrTarget.POWER_UNIT
@@ -395,17 +455,10 @@ class MainActivity : AppCompatActivity() {
 
         btnSwitchToControlEndpoint.setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("32-Sitzung vorbereiten?")
-                .setMessage(
-                    "F6 bleibt verbunden. Nach der 32-Dienstsuche führt die App den belegten Pairing-Test " +
-                        "und bei passender Antwort die Sitzungsinitialisierung automatisch aus. Dabei wird " +
-                        "der vorhandene ON-Schritt gesendet und der Modus fortlaufend abgefragt. " +
-                        "Die Steuerung wird nach erfolgreichem Sitzungsstart freigegeben. " +
-                        "Nur mit freiem Antriebsrad ohne Person testen; die echte Fernbedienung ausschalten " +
-                        "oder außer Reichweite bringen."
-                )
-                .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Sitzung vorbereiten") { _, _ ->
+                .setTitle(R.string.prepare_session_question)
+                .setMessage(R.string.prepare_session_warning)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.prepare_session) { _, _ ->
                     remoteEnabled = false
                     autoControlRequested = true
                     if (controller.hasControlEndpointAddress()) controller.startControlEndpointSession()
@@ -418,20 +471,10 @@ class MainActivity : AppCompatActivity() {
 
         btnControlPairingProbe.setOnClickListener {
             AlertDialog.Builder(this)
-                .setTitle("Pairing-Schritt testen und Bedieneinheit-Sitzung starten?")
-                .setMessage(
-                    "Nach dieser Bestätigung aktiviert die App Notifications, handelt die MTU aus und sendet zunächst genau ein " +
-                        "mit dem Bedieneinheit-QR-Key verschlüsseltes Paket (SID 18, PID 11, ohne Nutzdaten). " +
-                        "Antwortet der Antrieb passend, quittiert die App mit einem ACK und startet danach wie die " +
-                        "echte Fernbedienung eine fortlaufende Sitzung: Identität melden (Version/Seriennummer der " +
-                        "Original-Fernbedienung), Fehlerstatus, Modus und LED-Status abfragen, Antworten quittieren, " +
-                        "Handy-Akkustand als Bedieneinheit-Akku melden. Dabei wird der vorhandene ON-Schritt " +
-                        "gesendet; anschließend ist die Steuerung verfügbar. Die Sitzung läuft, bis du sie stoppst oder ein Fehler auftritt. " +
-                        "Der Antrieb kann trotzdem rot blinken; dann am Antrieb ausschalten. Pairing-Erfolg bleibt unbekannt. " +
-                        "Nur mit freiem Antriebsrad und ohne Person im Rollstuhl testen."
-                )
-                .setNegativeButton("Abbrechen", null)
-                .setPositiveButton("Starten") { _, _ ->
+                .setTitle(R.string.probe_question)
+                .setMessage(R.string.probe_warning)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.start) { _, _ ->
                     controller.startControlEndpointProbe()
                     updatePairingControls()
                 }
@@ -467,16 +510,16 @@ class MainActivity : AppCompatActivity() {
                     controller.wakeControlUnit32()
                 } else {
                     firstStandbyPlusAt = now
-                    Toast.makeText(this, "Erneut + drücken zum Aufwecken", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.press_plus_again, Toast.LENGTH_SHORT).show()
                 }
                 updateDriveControls()
                 return@setOnClickListener
             }
             if (controller.stepSpeed32(1, switchAutoWake.isChecked)) {
                 val message = if (controller.isWakeSpeedStepPending()) {
-                    "Aufwecken angefordert; Speed+ folgt erst nach bestätigtem aktivem Modus"
+                    getString(R.string.speed_up_after_wake)
                 } else {
-                    "Speed+ eingereiht"
+                    getString(R.string.speed_up_queued)
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
@@ -486,9 +529,9 @@ class MainActivity : AppCompatActivity() {
         btnSpeedDown.setOnClickListener {
             if (controller.stepSpeed32(-1, switchAutoWake.isChecked)) {
                 val message = if (controller.isWakeSpeedStepPending()) {
-                    "Aufwecken angefordert; Speed- folgt erst nach bestätigtem aktivem Modus"
+                    getString(R.string.speed_down_after_wake)
                 } else {
-                    "Speed- eingereiht"
+                    getString(R.string.speed_down_queued)
                 }
                 Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             }
@@ -499,7 +542,7 @@ class MainActivity : AppCompatActivity() {
 
         btnWakeControlUnit.setOnClickListener {
             if (controller.wakeControlUnit32()) {
-                Toast.makeText(this, "Aufwecken angefordert; Modusmeldung abwarten", Toast.LENGTH_LONG).show()
+                Toast.makeText(this, R.string.wake_requested, Toast.LENGTH_LONG).show()
             }
             updateDriveControls()
         }
@@ -508,7 +551,7 @@ class MainActivity : AppCompatActivity() {
             endSpeedHold()
             firstStandbyPlusAt = -1
             if (controller.getControlUnitSystemMode() == 1 && controller.stop32(false)) {
-                Toast.makeText(this, "Stopp angefordert", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.stop_requested, Toast.LENGTH_SHORT).show()
             }
         }
 
@@ -517,10 +560,10 @@ class MainActivity : AppCompatActivity() {
             firstStandbyPlusAt = -1
             when (controller.getControlUnitSystemMode()) {
                 1 -> if (controller.stop32(true)) {
-                    Toast.makeText(this, "Standby angefordert", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.standby_requested, Toast.LENGTH_SHORT).show()
                 }
                 2 -> controller.wakeControlUnit32()
-                else -> Toast.makeText(this, "Gerätemodus noch nicht bekannt", Toast.LENGTH_SHORT).show()
+                else -> Toast.makeText(this, R.string.mode_not_known, Toast.LENGTH_SHORT).show()
             }
             updateDriveControls()
         }
@@ -543,7 +586,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnCopyDiagnostics).setOnClickListener { copyDiagnostics() }
         findViewById<Button>(R.id.btnClearDiagnostics).setOnClickListener {
             diagnosticEvents.clear()
-            findViewById<TextView>(R.id.tvDiagnostics).text = "Noch keine Diagnoseereignisse."
+            findViewById<TextView>(R.id.tvDiagnostics).setText(R.string.no_diagnostics)
         }
         findViewById<Button>(R.id.btnLatestDiagnostics).setOnClickListener {
             val logView = findViewById<TextView>(R.id.tvDiagnostics)
@@ -553,7 +596,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnToggleDiagnostics).setOnClickListener { button ->
             val expanded = diagnosticsContent.visibility == View.VISIBLE
             diagnosticsContent.visibility = if (expanded) View.GONE else View.VISIBLE
-            (button as Button).text = if (expanded) "Diagnose anzeigen" else "Diagnose ausblenden"
+            (button as Button).setText(if (expanded) R.string.show_diagnostics else R.string.diagnostics_hide)
         }
         addDiagnostic("App gestartet; Steuerung über BLE/GATT")
         updateDriveControls()
@@ -566,9 +609,9 @@ class MainActivity : AppCompatActivity() {
             store.isPinConfigured
         } catch (e: IllegalStateException) {
             AlertDialog.Builder(this)
-                .setTitle("Sicherer Speicher nicht verfügbar")
-                .setMessage("Die Einrichtung kann nicht geöffnet werden. Bitte App neu starten und Gerätespeicher prüfen.")
-                .setPositiveButton("App schließen") { _, _ -> finish() }
+                .setTitle(R.string.secure_storage_unavailable)
+                .setMessage(R.string.secure_storage_restart)
+                .setPositiveButton(R.string.close_app) { _, _ -> finish() }
                 .setCancelable(false)
                 .show()
             return
@@ -576,12 +619,12 @@ class MainActivity : AppCompatActivity() {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-            hint = "Vierstellige PIN"
+            setHint(R.string.pin_four_digits)
         }
         val confirm = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
             filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-            hint = "PIN wiederholen"
+            setHint(R.string.pin_repeat)
         }
         val fields = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -590,25 +633,24 @@ class MainActivity : AppCompatActivity() {
             if (!configured) addView(confirm)
         }
         val builder = AlertDialog.Builder(this)
-            .setTitle(if (configured) "PIN eingeben" else "PIN einrichten")
-            .setMessage(if (configured) "Entsperre die gespeicherte Einrichtung." else
-                "Wähle eine vierstellige PIN. Bei vergessener PIN müssen die QR-Codes erneut gescannt werden.")
+            .setTitle(if (configured) R.string.pin_enter else R.string.pin_setup)
+            .setMessage(if (configured) R.string.pin_unlock_prompt else R.string.pin_setup_prompt)
             .setView(fields)
-            .setPositiveButton(if (configured) "Entsperren" else "Einrichten", null)
+            .setPositiveButton(if (configured) R.string.unlock else R.string.setup, null)
             .setCancelable(false)
-        if (configured) builder.setNeutralButton("PIN vergessen", null)
+        if (configured) builder.setNeutralButton(R.string.forgot_pin, null)
         val dialog = builder.create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val pin = input.text.toString().toCharArray()
                 if (pin.size != 4 || pin.any { it !in '0'..'9' }) {
                     pin.fill('\u0000')
-                    input.error = "Bitte vier Ziffern eingeben"
+                    input.error = getString(R.string.pin_invalid)
                     return@setOnClickListener
                 }
                 if (!configured && !pin.contentEquals(confirm.text.toString().toCharArray())) {
                     pin.fill('\u0000')
-                    confirm.error = "PIN stimmt nicht überein"
+                    confirm.error = getString(R.string.pin_mismatch)
                     return@setOnClickListener
                 }
                 val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
@@ -630,7 +672,7 @@ class MainActivity : AppCompatActivity() {
                                     onPinUnlocked()
                                 } else {
                                     input.text.clear()
-                                    input.error = "PIN falsch oder gespeicherte Einrichtung beschädigt"
+                                    input.error = getString(R.string.pin_wrong)
                                 }
                             } else if (unlocked) {
                                 store.lock()
@@ -641,7 +683,7 @@ class MainActivity : AppCompatActivity() {
                             if (!isFinishing && !isDestroyed) {
                                 button.isEnabled = true
                                 if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                                input.error = e.message ?: "Sicherer Speicher nicht verfügbar"
+                                input.error = e.message ?: getString(R.string.secure_storage_unavailable)
                             }
                         }
                     } finally {
@@ -651,10 +693,10 @@ class MainActivity : AppCompatActivity() {
             }
             if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 AlertDialog.Builder(this)
-                    .setTitle("Einrichtung löschen?")
-                    .setMessage("Die gespeicherte Einrichtung und persönliche Daten werden gelöscht. Beide QR-Codes müssen erneut gescannt werden.")
-                    .setNegativeButton("Abbrechen", null)
-                    .setPositiveButton("Löschen") { _, _ ->
+                    .setTitle(R.string.delete_setup_question)
+                    .setMessage(R.string.delete_setup_warning)
+                    .setNegativeButton(R.string.cancel, null)
+                    .setPositiveButton(R.string.delete) { _, _ ->
                         try {
                             autoConnectRequested = false
                             autoControlRequested = false
@@ -666,7 +708,7 @@ class MainActivity : AppCompatActivity() {
                             dialog.dismiss()
                             showPinDialog()
                         } catch (e: IllegalStateException) {
-                            Toast.makeText(this, "Einrichtung konnte nicht gelöscht werden", Toast.LENGTH_LONG).show()
+                            Toast.makeText(this, R.string.delete_setup_error, Toast.LENGTH_LONG).show()
                         }
                     }.show()
             }
@@ -698,18 +740,18 @@ class MainActivity : AppCompatActivity() {
                 requestDiscovery(DiscoveryTarget.POWER_UNIT)
             }
         } catch (e: IllegalStateException) {
-            Toast.makeText(this, "Gespeicherte Einrichtung konnte nicht gelesen werden", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.saved_setup_read_error, Toast.LENGTH_LONG).show()
         }
     }
 
     private fun scheduleReconnect() {
         if (!foreground || !pinUnlocked || !autoConnectRequested || reconnectPending) return
         if (!hasBluetoothPermissions()) {
-            findViewById<TextView>(R.id.tvWorkflow).text = "Bluetooth-Berechtigung fehlt. Bitte Berechtigung erteilen."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_needed)
             return
         }
         if (reconnectAttempts >= 10) {
-            val message = "Wiederverbindung fehlgeschlagen. Bitte manuell verbinden."
+            val message = getString(R.string.reconnect_failed)
             findViewById<TextView>(R.id.tvWorkflow).text = message
             findViewById<TextView>(R.id.tvCockpitStatus).text = message
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
@@ -733,7 +775,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!controller.startControlEndpointSession()) {
-            Toast.makeText(this, "Bedieneinheit-Sitzung konnte nicht gestartet werden", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.control_session_failed, Toast.LENGTH_LONG).show()
         }
     }
 
@@ -765,27 +807,31 @@ class MainActivity : AppCompatActivity() {
                 val tvStatus = findViewById<TextView>(R.id.tvStatus)
                 tvStatus.text = when (state) {
                     ConnectionState.CONNECTED -> if (controller.isControlEndpointConnected()) {
-                        "Status: 32 BLE verbunden"
+                        getString(R.string.status_control_connected)
                     } else if (controller.isCuPaired()) {
-                        "Status: Bedieneinheit-Pairing bestätigt; Steuerung gesperrt"
+                        getString(R.string.status_control_paired)
                     } else {
-                        "Status: Verbindung bereit"
+                        getString(R.string.status_connection_ready)
                     }
-                    ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> "Status: Verbindung läuft"
-                    ConnectionState.DISCONNECTING -> "Status: Trenne …"
-                    ConnectionState.DISCONNECTED -> "Status: Getrennt"
+                    ConnectionState.CONNECTING, ConnectionState.RECONNECTING -> getString(R.string.status_connecting)
+                    ConnectionState.DISCONNECTING -> getString(R.string.status_disconnecting)
+                    ConnectionState.DISCONNECTED -> getString(R.string.status_disconnected)
                 }
-                findViewById<Button>(R.id.btnConnect).text =
-                    if (state == ConnectionState.DISCONNECTED) "Verbinden" else "Trennen"
+                findViewById<Button>(R.id.btnConnect).setText(
+                    if (state == ConnectionState.DISCONNECTED) R.string.connect else R.string.disconnect)
                 if (state == ConnectionState.DISCONNECTED) {
                     remoteEnabled = false
                 }
                 if (!controller.isAesCommunicationReady) {
-                    findViewById<TextView>(R.id.tvDriveSettings).text = "Fahrprofil: nicht verbunden"
-                    findViewById<TextView>(R.id.tvCockpitBattery).text = "Akku: --"
+                    batteryHandler.removeCallbacks(batteryPoll)
+                    batteryHandler.removeCallbacks(batteryStale)
+                    batteryHandler.removeCallbacks(profilePoll)
+                    batteryHandler.removeCallbacks(profileStale)
+                    findViewById<TextView>(R.id.tvDriveSettings).setText(R.string.profile_disconnected)
+                    findViewById<TextView>(R.id.tvCockpitBattery).setText(R.string.battery_unavailable)
                     lastDisplayedSpeed = null
                     updateSpeedDisplay()
-                    findViewById<TextView>(R.id.tvCockpitProfile).text = "Profil: --"
+                    findViewById<TextView>(R.id.tvCockpitProfile).setText(R.string.profile_unavailable)
                     speedMonitorAttempted = false
                     ledReadAttempted = false
                     automaticControlSearchAttempted = false
@@ -813,8 +859,7 @@ class MainActivity : AppCompatActivity() {
             addDiagnostic(message)
             if (message.startsWith("PU AES-Kommunikation durch gültige SOC-Antwort bestätigt")) {
                 runOnUiThread {
-                    findViewById<TextView>(R.id.tvStatus).text =
-                        "Status: Power Unit AES bestätigt; Bedieneinheit-Schritt offen"
+                    findViewById<TextView>(R.id.tvStatus).setText(R.string.status_aes_confirmed)
                 }
             }
         }
@@ -828,24 +873,30 @@ class MainActivity : AppCompatActivity() {
 
         override fun onSocReadStarted() {
             runOnUiThread {
-                findViewById<TextView>(R.id.tvBattery).text = "Akku: Abfrage läuft …"
+                findViewById<TextView>(R.id.tvBattery).setText(R.string.battery_reading)
             }
         }
 
         override fun onSocReadFailed(message: String) {
             runOnUiThread {
-                findViewById<TextView>(R.id.tvBattery).text = "Akku: $message"
-                findViewById<TextView>(R.id.tvCockpitBattery).text = "Akku: --"
+                batteryHandler.removeCallbacks(batteryStale)
+                findViewById<TextView>(R.id.tvBattery).text = getString(R.string.battery_status, message)
+                findViewById<TextView>(R.id.tvCockpitBattery).setText(R.string.battery_unavailable)
             }
         }
 
         override fun onSocUpdate(pu: Int, cu: Int) {
             runOnUiThread {
-                findViewById<TextView>(R.id.tvBattery).text =
-                    "Letzte Akku-Messung (F6): Antrieb $pu% | Bedieneinheit $cu%"
-                findViewById<TextView>(R.id.tvCockpitBattery).text = "Akku: $pu%"
-                findViewById<TextView>(R.id.tvStatus).text =
-                    "Status: SMOOV verbunden (Akku empfangen)"
+                if (!controller.isAesCommunicationReady) return@runOnUiThread
+                findViewById<TextView>(R.id.tvBattery).text = getString(R.string.last_battery_values, pu, cu)
+                findViewById<TextView>(R.id.tvCockpitBattery).text = getString(R.string.battery_value, pu)
+                batteryHandler.removeCallbacks(batteryStale)
+                batteryHandler.postDelayed(batteryStale, 90_000)
+                batteryHandler.removeCallbacks(batteryPoll)
+                if (foreground && controller.isAesCommunicationReady) {
+                    batteryHandler.postDelayed(batteryPoll, 60_000)
+                }
+                findViewById<TextView>(R.id.tvStatus).setText(R.string.battery_connected)
             }
         }
 
@@ -855,9 +906,9 @@ class MainActivity : AppCompatActivity() {
 
         override fun onSpeedMonitorStateChanged(active: Boolean, message: String) {
             runOnUiThread {
-                findViewById<Button>(R.id.btnMonitorSpeed).text =
-                    if (active) "Geschwindigkeitsabfrage beenden" else "Geschwindigkeit abfragen"
-                findViewById<TextView>(R.id.tvCurrentValues).text = "Geschwindigkeit: -- ($message)"
+                findViewById<Button>(R.id.btnMonitorSpeed).setText(
+                    if (active) R.string.speed_monitor_on else R.string.speed_monitor_off)
+                findViewById<TextView>(R.id.tvCurrentValues).text = getString(R.string.speed_status, message)
                 lastDisplayedSpeed = null
                 updateSpeedDisplay()
             }
@@ -874,7 +925,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 findViewById<Button>(R.id.btnReadDriveSettings).isEnabled = false
                 findViewById<Button>(R.id.btnMySettings).isEnabled = false
-                findViewById<TextView>(R.id.tvDriveSettings).text = "Fahrprofil: Abfrage läuft …"
+                findViewById<TextView>(R.id.tvDriveSettings).setText(R.string.profile_reading)
             }
         }
 
@@ -882,14 +933,18 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 currentProfile = profile
                 currentDriveSettings = settings
+                batteryHandler.removeCallbacks(profileStale)
+                batteryHandler.postDelayed(profileStale, 90_000)
+                batteryHandler.removeCallbacks(profilePoll)
+                if (foreground && controller.isAesCommunicationReady) {
+                    batteryHandler.postDelayed(profilePoll, 60_000)
+                }
                 val name = arrayOf("NOT_USED", "STANDARD", "TOUR", "ECO", "SPORT", "MY")[profile]
                 val maxSpeed = settings.maxSpeedMmPerSec * 0.0036
                 val step = settings.speedStepHundredthsKmh / 100.0
                 findViewById<TextView>(R.id.tvDriveSettings).text =
-                    String.format(java.util.Locale.getDefault(),
-                        "Aktives Profil: %s | Max: %.2f km/h | Schritt: %.2f km/h | Ramp-up: %d",
-                        name, maxSpeed, step, settings.rampUp)
-                findViewById<TextView>(R.id.tvCockpitProfile).text = "Profil: $name"
+                    getString(R.string.profile_details, name, maxSpeed, step, settings.rampUp)
+                findViewById<TextView>(R.id.tvCockpitProfile).text = getString(R.string.profile_value, name)
                 updatePairingControls()
                 updateDriveControls()
             }
@@ -897,12 +952,17 @@ class MainActivity : AppCompatActivity() {
 
         override fun onDriveSettingsReadFailed(message: String) {
             runOnUiThread {
+                batteryHandler.removeCallbacks(profileStale)
                 currentProfile = -1
                 currentDriveSettings = null
-                findViewById<TextView>(R.id.tvDriveSettings).text = "Fahrprofil: $message"
-                findViewById<TextView>(R.id.tvCockpitProfile).text = "Profil: --"
+                findViewById<TextView>(R.id.tvDriveSettings).text = getString(R.string.profile_status, message)
+                findViewById<TextView>(R.id.tvCockpitProfile).setText(R.string.profile_unavailable)
                 updatePairingControls()
                 updateDriveControls()
+                batteryHandler.removeCallbacks(profilePoll)
+                if (foreground && controller.isAesCommunicationReady) {
+                    batteryHandler.postDelayed(profilePoll, 60_000)
+                }
             }
         }
 
@@ -911,8 +971,8 @@ class MainActivity : AppCompatActivity() {
                 if (!success) {
                     currentProfile = -1
                     currentDriveSettings = null
-                    findViewById<TextView>(R.id.tvCockpitProfile).text = "Profil: --"
-                    findViewById<TextView>(R.id.tvDriveSettings).text = "Fahrprofil: $message"
+                    findViewById<TextView>(R.id.tvCockpitProfile).setText(R.string.profile_unavailable)
+                    findViewById<TextView>(R.id.tvDriveSettings).text = getString(R.string.profile_status, message)
                 }
 
                 findViewById<TextView>(R.id.tvWorkflow).text = message
@@ -920,6 +980,10 @@ class MainActivity : AppCompatActivity() {
                 updateDriveControls()
                 updatePairingControls()
             }
+        }
+
+        override fun onProfileSwitchFinished(success: Boolean, message: String) {
+            onMySettingsWriteFinished(success, message)
         }
 
         override fun onDeviceSettingRead(setting: SmoovBleController.DeviceSetting, value: ByteArray) {
@@ -951,26 +1015,26 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 currentLedState = state
                 val value = when {
-                    pending -> "wird aktualisiert …"
-                    state < 0 -> "unbekannt"
-                    state and 4 != 0 -> "an"
-                    else -> "aus"
+                    pending -> getString(R.string.updating)
+                    state < 0 -> getString(R.string.unknown)
+                    state and 4 != 0 -> getString(R.string.on)
+                    else -> getString(R.string.off)
                 }
                 findViewById<Button>(R.id.btnCockpitLight).apply {
-                    text = "Licht: $value"
+                    text = getString(R.string.light_value, value)
                     isEnabled = state >= 0 && !pending
                 }
                 findViewById<Button>(R.id.btnSettingsLight).apply {
-                    text = "Rücklicht: $value"
+                    text = getString(R.string.rear_light_value, value)
                     isEnabled = !pending && controller.isAesCommunicationReady()
                 }
                 findViewById<Button>(R.id.btnChargingLeds).apply {
-                    text = "Lade-LEDs: " + when {
-                        pending -> "wird aktualisiert …"
-                        state < 0 -> "unbekannt"
-                        state and 1 != 0 -> "an"
-                        else -> "aus"
-                    }
+                    text = getString(R.string.charging_leds_value, when {
+                        pending -> getString(R.string.updating)
+                        state < 0 -> getString(R.string.unknown)
+                        state and 1 != 0 -> getString(R.string.on)
+                        else -> getString(R.string.off)
+                    })
                     isEnabled = state >= 0 && !pending
                 }
             }
@@ -984,10 +1048,10 @@ class MainActivity : AppCompatActivity() {
 
         override fun onError(msg: String) {
             runOnUiThread {
-                Toast.makeText(this@MainActivity, "Fehler: $msg", Toast.LENGTH_LONG).show()
+                Toast.makeText(this@MainActivity, getString(R.string.error_value, msg), Toast.LENGTH_LONG).show()
                 updatePairingControls()
-                findViewById<TextView>(R.id.tvWorkflow).text = "Fehler: $msg"
-                findViewById<TextView>(R.id.tvCockpitStatus).text = "Fehler: $msg"
+                findViewById<TextView>(R.id.tvWorkflow).text = getString(R.string.error_value, msg)
+                findViewById<TextView>(R.id.tvCockpitStatus).text = getString(R.string.error_value, msg)
             }
         }
 
@@ -1003,9 +1067,9 @@ class MainActivity : AppCompatActivity() {
             String.format(java.util.Locale.getDefault(), "%.1f %s",
                 value * 0.0036 / if (speedInMph) 1.609344 else 1.0, unit)
         if (value != null) {
-            findViewById<TextView>(R.id.tvCurrentValues).text = "Letzte Geschwindigkeit (F6): " +
+            findViewById<TextView>(R.id.tvCurrentValues).text = getString(R.string.last_speed,
                 String.format(java.util.Locale.getDefault(), "%.2f %s",
-                    value * 0.0036 / if (speedInMph) 1.609344 else 1.0, unit)
+                    value * 0.0036 / if (speedInMph) 1.609344 else 1.0, unit))
         }
     }
 
@@ -1015,16 +1079,17 @@ class MainActivity : AppCompatActivity() {
             val data = controller.keyStore.loadPersonalData()
             if (data == null) org.json.JSONObject() else org.json.JSONObject(data)
         } catch (e: IllegalStateException) {
-            Toast.makeText(this, "Persönliche Daten konnten nicht gelesen werden", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.personal_read_error, Toast.LENGTH_LONG).show()
             return
         } catch (e: org.json.JSONException) {
-            Toast.makeText(this, "Gespeicherte persönliche Daten sind beschädigt", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.personal_corrupt, Toast.LENGTH_LONG).show()
             return
         }
         val names = listOf(
-            "firstname" to "Vorname", "name" to "Nachname", "street" to "Straße",
-            "houseno" to "Hausnummer", "plz" to "PLZ", "city" to "Ort", "country" to "Land",
-            "phone" to "Telefon", "mobile" to "Mobil", "email" to "E-Mail"
+            "firstname" to R.string.first_name, "name" to R.string.last_name, "street" to R.string.street,
+            "houseno" to R.string.house_number, "plz" to R.string.postal_code,
+            "city" to R.string.city, "country" to R.string.country,
+            "phone" to R.string.phone, "mobile" to R.string.mobile, "email" to R.string.email
         )
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1035,7 +1100,7 @@ class MainActivity : AppCompatActivity() {
         }
         val fields = names.map { (key, label) ->
             EditText(this).apply {
-                hint = label
+                setHint(label)
                 isSaveEnabled = false
                 inputType = when (key) {
                     "phone", "mobile" -> InputType.TYPE_CLASS_PHONE
@@ -1048,11 +1113,11 @@ class MainActivity : AppCompatActivity() {
         }
         val scroll = android.widget.ScrollView(this).apply { addView(content) }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Persönliche Daten")
-            .setMessage("Nur lokal und PIN-geschützt gespeichert.")
+            .setTitle(R.string.personal_data)
+            .setMessage(R.string.personal_local)
             .setView(scroll)
-            .setNegativeButton("Abbrechen", null)
-            .setPositiveButton("Speichern", null)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.save, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -1062,9 +1127,9 @@ class MainActivity : AppCompatActivity() {
                     controller.keyStore.savePersonalData(data.toString())
                     dialog.dismiss()
                 } catch (e: IllegalStateException) {
-                    Toast.makeText(this, "Persönliche Daten konnten nicht gespeichert werden", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, R.string.personal_save_error, Toast.LENGTH_LONG).show()
                 } catch (e: org.json.JSONException) {
-                    Toast.makeText(this, "Persönliche Daten konnten nicht verarbeitet werden", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, R.string.personal_process_error, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -1076,16 +1141,17 @@ class MainActivity : AppCompatActivity() {
     private fun showDeviceSettingDialog(setting: SmoovBleController.DeviceSetting, value: ByteArray) {
         if (setting != SmoovBleController.DeviceSetting.INACTIVITY_TIMES) {
             val labels = if (setting == SmoovBleController.DeviceSetting.BUZZER)
-                arrayOf("Aus", "An") else arrayOf("Rechts", "Links")
+                arrayOf(getString(R.string.off_title), getString(R.string.on_title))
+                else arrayOf(getString(R.string.right), getString(R.string.left))
             val current = value[0].toInt() and 0xff
             AlertDialog.Builder(this)
                 .setTitle(if (setting == SmoovBleController.DeviceSetting.BUZZER)
-                    "Signaltöne (nur im Standby ändern)" else "Montageseite (nur im Standby ändern)")
+                    R.string.buzzer_standby else R.string.mounting_standby)
                 .setSingleChoiceItems(labels, current) { dialog, selected ->
                     dialog.dismiss()
                     if (selected != current) controller.writeDeviceSetting(setting, selected, null)
                 }
-                .setNegativeButton("Abbrechen", null)
+                .setNegativeButton(R.string.cancel, null)
                 .show()
             return
         }
@@ -1093,7 +1159,7 @@ class MainActivity : AppCompatActivity() {
         val standbyMinutes = intArrayOf(10, 20, 30, 45, 60)
         fun spinner(options: IntArray) = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
-                listOf("Unverändert") + options.map { "$it Minuten" })
+                listOf(getString(R.string.unchanged)) + options.map { getString(R.string.minutes, it) })
         }
         val switchOff = spinner(switchOffMinutes)
         val standby = spinner(standbyMinutes)
@@ -1102,21 +1168,21 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 0, 32, 0)
-            addView(TextView(context).apply { text = "Abschalten: aktuell $oldSwitchOff Sekunden" })
+            addView(TextView(context).apply { text = getString(R.string.shutdown_current, oldSwitchOff) })
             addView(switchOff)
-            addView(TextView(context).apply { text = "Standby: aktuell $oldStandby Sekunden" })
+            addView(TextView(context).apply { text = getString(R.string.standby_current, oldStandby) })
             addView(standby)
         }
         AlertDialog.Builder(this)
-            .setTitle("Standby- und Abschaltzeit")
-            .setMessage("Änderungen sind nur bei bestätigtem Standby möglich.")
+            .setTitle(R.string.standby_shutdown_time)
+            .setMessage(R.string.standby_only)
             .setView(content)
-            .setNegativeButton("Abbrechen", null)
-            .setPositiveButton("Änderung senden") { _, _ ->
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.send_change) { _, _ ->
                 val off = switchOff.selectedItemPosition.let { if (it == 0) null else switchOffMinutes[it - 1] }
                 val wait = standby.selectedItemPosition.let { if (it == 0) null else standbyMinutes[it - 1] }
                 if (off == null && wait == null) {
-                    Toast.makeText(this, "Keine Änderung ausgewählt", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.no_change, Toast.LENGTH_SHORT).show()
                 } else {
                     controller.writeDeviceSetting(setting, off, wait)
                 }
@@ -1129,32 +1195,29 @@ class MainActivity : AppCompatActivity() {
         val profile = currentProfile
         if (profile !in 2..5 || settings == null || !controller.isControlUnitInStandby ||
             controller.isDriveSettingsReadPending) {
-            Toast.makeText(this, "Aktives Fahrprofil muss gelesen und Standby bestätigt sein.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.profile_required, Toast.LENGTH_LONG).show()
             return
         }
         fun field(hintText: String) = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = hintText
         }
-        val support = field("Unterstützung in % (aktuell ${settings.motorSupport})")
-        val step = field("Schrittweite in 0,1 km/h (aktuell ${settings.speedStepHundredthsKmh / 100.0} km/h)")
-        val ramp = field("Beschleunigung (aktuell ${settings.rampUp})")
-        val cutoff = field("Abschaltwinkel (aktuell ${settings.cutoffAngle})")
+        val support = field(getString(R.string.support_hint, settings.motorSupport))
+        val step = field(getString(R.string.step_hint, (settings.speedStepHundredthsKmh / 100.0).toString()))
+        val ramp = field(getString(R.string.ramp_hint, settings.rampUp))
+        val cutoff = field(getString(R.string.cutoff_hint, settings.cutoffAngle))
         val performance = android.widget.Spinner(this).apply {
             adapter = android.widget.ArrayAdapter(this@MainActivity,
                 android.R.layout.simple_spinner_dropdown_item,
-                listOf("Performance unverändert", "Soft", "Sport"))
-            contentDescription = "Performance-Einstellung"
+                listOf(getString(R.string.performance_unchanged), "Soft", "Sport"))
+            contentDescription = getString(R.string.performance_setting)
         }
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(32, 0, 32, 0)
             addView(TextView(this@MainActivity).apply {
-                text = "Leere Felder bleiben unverändert. " +
-                    (if (profile == 5) "Unterstützung: 10, 20, 30, 40, 50 oder 55 %. " else "") +
-                    "Schrittweite: 1–10. Beschleunigung: 10–190 in zulässigen Stufen. " +
-                    "Abschaltwinkel: 35, 40, 45, 50 oder 55; dazu Soft oder Sport auswählen. " +
-                    "Änderungen beeinflussen das Fahrverhalten."
+                text = getString(R.string.profile_edit_help,
+                    if (profile == 5) getString(R.string.profile_support_help) else "")
             })
             if (profile == 5) addView(support)
             addView(step)
@@ -1164,10 +1227,10 @@ class MainActivity : AppCompatActivity() {
         }
         val scroll = android.widget.ScrollView(this).apply { addView(content) }
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Aktives Fahrprofil bearbeiten")
+            .setTitle(R.string.edit_active_profile)
             .setView(scroll)
-            .setNegativeButton("Abbrechen", null)
-            .setPositiveButton("Änderung senden", null)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.send_change, null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -1175,7 +1238,7 @@ class MainActivity : AppCompatActivity() {
                 val values = fields.map { it.text.toString().trim() }
                 val invalid = values.indexOfFirst { it.isNotEmpty() && it.toIntOrNull() == null }
                 if (invalid >= 0) {
-                    fields[invalid].error = "Bitte eine gültige Zahl eingeben"
+                    fields[invalid].error = getString(R.string.valid_number)
                     return@setOnClickListener
                 }
                 val selected = values.map { it.toIntOrNull() }
@@ -1185,7 +1248,7 @@ class MainActivity : AppCompatActivity() {
                     else -> null
                 }
                 if (selected.all { it == null } && performanceMode == null) {
-                    support.error = "Mindestens ein Feld ausfüllen"
+                    support.error = getString(R.string.fill_one_field)
                     return@setOnClickListener
                 }
                 try {
@@ -1203,11 +1266,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (performanceMode != null || selected[3]?.let { it >= 50 } == true) {
                     AlertDialog.Builder(this)
-                        .setTitle("Fahrverhalten ändert sich")
-                        .setMessage("Performance und Abschaltwinkel verändern die Kurvendynamik. " +
-                            "Nur am gesicherten Werkstattaufbau prüfen; der Kurzstopp ist kein Not-Aus.")
-                        .setNegativeButton("Abbrechen", null)
-                        .setPositiveButton("Änderung senden") { _, _ -> send() }
+                        .setTitle(R.string.driving_behavior_change)
+                        .setMessage(R.string.driving_behavior_warning)
+                        .setNegativeButton(R.string.cancel, null)
+                        .setPositiveButton(R.string.send_change) { _, _ -> send() }
                         .show()
                 } else send()
             }
@@ -1218,7 +1280,7 @@ class MainActivity : AppCompatActivity() {
     private fun requestDiscovery(target: DiscoveryTarget) {
         if (!pinUnlocked) return
         if (target == DiscoveryTarget.POWER_UNIT && controller.connectionState != ConnectionState.DISCONNECTED) {
-            Toast.makeText(this, "Bitte zuerst die bestehende Verbindung trennen.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.disconnect_first, Toast.LENGTH_LONG).show()
             return
         }
         if (target == DiscoveryTarget.POWER_UNIT) {
@@ -1229,7 +1291,7 @@ class MainActivity : AppCompatActivity() {
             reconnectPending = false
         }
         if (target == DiscoveryTarget.CONTROL_UNIT && !controller.canSwitchToControlEndpoint()) {
-            Toast.makeText(this, "Zuerst den Antrieb verbinden, beide QR-Codes bestätigen und die 32-Sitzung beenden.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.control_search_not_ready, Toast.LENGTH_LONG).show()
             return
         }
         if (target == DiscoveryTarget.CONTROL_UNIT) reconnectHandler.removeCallbacks(connectionWatchdog)
@@ -1251,8 +1313,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (scanner == null) {
             discoveryTarget = null
-            findViewById<TextView>(R.id.tvWorkflow).text =
-                "Bluetooth ist nicht verfügbar. Bluetooth einschalten und die Suche erneut starten."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_unavailable)
             return
         }
         foundDevices.clear()
@@ -1266,7 +1327,7 @@ class MainActivity : AppCompatActivity() {
                         } catch (e: SecurityException) {
                             stopDiscoveryScan()
                             discoveryTarget = null
-                            findViewById<TextView>(R.id.tvWorkflow).text = "Bluetooth-Berechtigung wurde entzogen."
+                            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_revoked)
                         }
                     }
                 }
@@ -1277,27 +1338,25 @@ class MainActivity : AppCompatActivity() {
                     if (activeScan === this) {
                         stopDiscoveryScan()
                         discoveryTarget = null
-                        findViewById<TextView>(R.id.tvWorkflow).text =
-                            "Bluetooth-Suche fehlgeschlagen (Code $errorCode). Bitte erneut suchen."
+                        findViewById<TextView>(R.id.tvWorkflow).text = getString(R.string.bluetooth_scan_error, errorCode)
                     }
                 }
             }
         }
         activeScan = scan
-        findViewById<TextView>(R.id.tvWorkflow).text =
-            if (target == DiscoveryTarget.POWER_UNIT) "Suche nach SMOOV-Antrieben …"
-            else "Suche nach Bedieneinheiten …"
+        findViewById<TextView>(R.id.tvWorkflow).setText(
+            if (target == DiscoveryTarget.POWER_UNIT) R.string.searching_power else R.string.searching_control)
         try {
             scanner.startScan(scan)
             reconnectHandler.postDelayed(finishDiscovery, 8_000)
         } catch (e: SecurityException) {
             activeScan = null
             discoveryTarget = null
-            findViewById<TextView>(R.id.tvWorkflow).text = "Bluetooth-Berechtigung fehlt. Bitte erneut suchen."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_search)
         } catch (e: IllegalStateException) {
             activeScan = null
             discoveryTarget = null
-            findViewById<TextView>(R.id.tvWorkflow).text = "Bluetooth-Suche nicht verfügbar. Bitte erneut suchen."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_scan_unavailable)
         }
     }
 
@@ -1309,7 +1368,7 @@ class MainActivity : AppCompatActivity() {
             val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
             adapter?.bluetoothLeScanner?.stopScan(scan)
         } catch (e: SecurityException) {
-            findViewById<TextView>(R.id.tvWorkflow).text = "Bluetooth-Berechtigung wurde entzogen."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_revoked)
         }
     }
 
@@ -1319,11 +1378,10 @@ class MainActivity : AppCompatActivity() {
         discoveryTarget = null
         val addresses = foundDevices.keys.toList()
         if (addresses.isEmpty()) {
-            findViewById<TextView>(R.id.tvWorkflow).text =
-                "Kein passendes Gerät gefunden. Gerät einschalten und die Suche erneut starten."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.no_device_found)
             return
         }
-        val label = if (target == DiscoveryTarget.POWER_UNIT) "Antrieb" else "Bedieneinheit"
+        val label = getString(if (target == DiscoveryTarget.POWER_UNIT) R.string.power_unit else R.string.control_unit)
         discoverySelectionPending = true
         val choose: (String) -> Unit = { address ->
             discoverySelectionPending = false
@@ -1336,20 +1394,20 @@ class MainActivity : AppCompatActivity() {
                 if (autoControlRequested && !controller.isControlUnitReadyForCommands()) startConnectionWatchdog()
             }
         }
-        val builder = AlertDialog.Builder(this).setTitle("$label auswählen")
+        val builder = AlertDialog.Builder(this).setTitle(getString(R.string.select_device, label))
         if (addresses.size == 1) {
-            builder.setMessage("$label gefunden. Mit diesem Gerät verbinden?")
-                .setPositiveButton("Verbinden") { _, _ -> choose(addresses[0]) }
+            builder.setMessage(getString(R.string.connect_found_device, label))
+                .setPositiveButton(R.string.connect) { _, _ -> choose(addresses[0]) }
         } else {
             val labels = addresses.mapIndexed { index, address ->
                 "$label ${index + 1} (…${address.takeLast(5)})"
             }.toTypedArray()
             builder.setItems(labels) { _, which -> choose(addresses[which]) }
         }
-        builder.setCancelable(false).setNegativeButton("Abbrechen") { _, _ ->
+        builder.setCancelable(false).setNegativeButton(R.string.cancel) { _, _ ->
             discoverySelectionPending = false
             if (target == DiscoveryTarget.CONTROL_UNIT) autoControlRequested = false
-            findViewById<TextView>(R.id.tvWorkflow).text = "Suche abgebrochen. Bei Bedarf erneut suchen."
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.search_cancelled)
         }.show()
     }
 
@@ -1397,17 +1455,17 @@ class MainActivity : AppCompatActivity() {
                 controller.isAesCommunicationReady && mode == 2 && !controller.isDriveSettingsReadPending
         if (mode != 2 || !cuReady) firstStandbyPlusAt = -1
         findViewById<TextView>(R.id.tvCockpitStatus).text = when {
-            !cuReady -> "Steuerung nicht verbunden"
-            controller.isWakeConfirmationPending() -> "Aufwecken wird bestätigt …"
-            mode == 1 -> "Verbunden"
-            mode == 2 -> "Standby"
-            else -> "Gerätemodus unbekannt"
+            !cuReady -> getString(R.string.drive_disconnected)
+            controller.isWakeConfirmationPending() -> getString(R.string.waking)
+            mode == 1 -> getString(R.string.connected)
+            mode == 2 -> getString(R.string.standby)
+            else -> getString(R.string.mode_unknown)
         }
         findViewById<TextView>(R.id.tvControlMode).text = when (mode) {
-            1 -> "Bedieneinheit-Modus: aktiv"
-            2 -> "Bedieneinheit-Modus: Standby"
-            -1 -> "Bedieneinheit-Modus: noch nicht gelesen"
-            else -> "Bedieneinheit-Modus: $mode"
+            1 -> getString(R.string.control_mode_active)
+            2 -> getString(R.string.control_mode_standby)
+            -1 -> getString(R.string.control_mode_not_read)
+            else -> getString(R.string.control_mode_value, mode)
         }
         findViewById<Button>(R.id.btnSpeedUp).apply {
             isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
@@ -1418,20 +1476,20 @@ class MainActivity : AppCompatActivity() {
 
         btnShortStop.apply {
             isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
-            text = if (mode == 2) "Halten: Aufwecken" else "Stopp\nHalten: Standby"
+            setText(if (mode == 2) R.string.hold_to_wake else R.string.stop_hold_standby)
         }
         btnLongStop.apply {
             isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
-            text = if (mode == 2) "Aus Standby aufwecken" else "Standby"
+            setText(if (mode == 2) R.string.wake_from_standby else R.string.standby)
         }
         btnWakeControlUnit.apply {
             isEnabled = cuReady && controller.isControlUnitInStandby() &&
                 !controller.isWakeConfirmationPending()
-            text = if (controller.isWakeConfirmationPending()) {
-                "Aufwecken wird bestätigt …"
+            setText(if (controller.isWakeConfirmationPending()) {
+                R.string.waking
             } else {
-                "Aus Standby aufwecken"
-            }
+                R.string.wake_from_standby
+            })
         }
     }
 
@@ -1497,6 +1555,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        batteryHandler.removeCallbacks(batteryPoll)
+        batteryHandler.removeCallbacks(profilePoll)
         stopDiscoveryScan()
         reconnectHandler.removeCallbacks(reconnect)
         reconnectHandler.removeCallbacks(connectionWatchdog)
@@ -1510,6 +1570,12 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        if (::controller.isInitialized && controller.isAesCommunicationReady) {
+            batteryHandler.removeCallbacks(batteryPoll)
+            batteryHandler.postDelayed(batteryPoll, 60_000)
+            batteryHandler.removeCallbacks(profilePoll)
+            batteryHandler.postDelayed(profilePoll, 60_000)
+        }
         if (pinUnlocked && discoveryTarget != null) startDiscovery()
         if (pinUnlocked && autoConnectRequested) {
             if (controller.connectionState == ConnectionState.DISCONNECTED) scheduleReconnect()
@@ -1529,11 +1595,11 @@ class MainActivity : AppCompatActivity() {
     private fun updatePairingControls() {
         if (!::controller.isInitialized || !::btnPairControlUnit.isInitialized) return
         btnPairControlUnit.isEnabled = controller.canScanControlUnitQrCode()
-        btnPairControlUnit.text = if (controller.hasControlUnitKey()) {
-            "Bedieneinheit-Key ersetzen (QR)"
+        btnPairControlUnit.setText(if (controller.hasControlUnitKey()) {
+            R.string.replace_control_key
         } else {
-            "QR-Code der Bedieneinheit scannen"
-        }
+            R.string.scan_control_qr
+        })
         btnSwitchToControlEndpoint.isEnabled = controller.canSwitchToControlEndpoint()
         btnControlPairingProbe.isEnabled = controller.canStartControlEndpointProbe()
         btnStopControlSession.isEnabled = controller.isControlEndpointConnected()
@@ -1570,8 +1636,8 @@ class MainActivity : AppCompatActivity() {
         val options = ScanOptions().apply {
             setPrompt(
                 when (target) {
-                    QrTarget.POWER_UNIT -> "QR-Code an der Antriebseinheit scannen"
-                    QrTarget.CONTROL_UNIT -> "QR-Code der Bedieneinheit scannen"
+                    QrTarget.POWER_UNIT -> getString(R.string.scan_drive_prompt)
+                    QrTarget.CONTROL_UNIT -> getString(R.string.scan_control_qr)
                 }
             )
             setBeepEnabled(false)
@@ -1593,18 +1659,18 @@ class MainActivity : AppCompatActivity() {
     private fun copyDiagnostics() {
         val content = diagnosticEvents.joinToString("\n")
         if (content.isBlank()) {
-            Toast.makeText(this, "Noch keine Diagnoseereignisse vorhanden", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, R.string.diagnostics_empty, Toast.LENGTH_SHORT).show()
             return
         }
         val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
         clipboard.setPrimaryClip(ClipData.newPlainText("SMOOV Diagnose", content))
-        Toast.makeText(this, "Diagnose kopiert (QR und Schlüssel werden nicht protokolliert)", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, R.string.diagnostics_copied, Toast.LENGTH_LONG).show()
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 100 && grantResults.any { it != PackageManager.PERMISSION_GRANTED }) {
-            Toast.makeText(this, "Bluetooth-Suche benötigt die angeforderten Berechtigungen.", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, R.string.bluetooth_scan_permissions, Toast.LENGTH_LONG).show()
         } else if (requestCode == 100 && pinUnlocked && discoveryTarget != null) {
             startDiscovery()
         } else if (requestCode == 100 && pinUnlocked && autoConnectRequested &&
@@ -1615,6 +1681,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        batteryHandler.removeCallbacks(batteryPoll)
+        batteryHandler.removeCallbacks(batteryStale)
+        batteryHandler.removeCallbacks(profilePoll)
+        batteryHandler.removeCallbacks(profileStale)
         autoConnectRequested = false
         autoControlRequested = false
         reconnectHandler.removeCallbacks(reconnect)

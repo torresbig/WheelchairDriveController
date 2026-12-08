@@ -26,15 +26,28 @@ An already started write cannot be recalled. Personal details are stored locally
 in the PIN-protected vault.
 The speed display can be switched between km/h and mph. Profile changes remain
 unavailable when the target profile's complete parameters are unknown.
-In confirmed standby, the active profile's speed step, acceleration and cutoff
-angle can be edited after a fresh read; MY also allows the support level to be
-edited. Higher cutoff values require a separate warning confirmation.
-The settings redesign is incomplete: language selection, profile switching
-with known target parameters, and further performance settings are not yet
-available.
+While the app is in the foreground, the battery is refreshed approximately
+once per minute. A missing, rejected or mismatched response is not shown as a
+new measurement; an old reading is marked unavailable.
+In confirmed standby, the active profile's speed step, acceleration and
+Soft/Sport performance can be edited after a fresh read; MY also allows the
+support level to be edited. A cutoff-angle change requires a Soft/Sport choice,
+and performance changes require a separate warning confirmation. Unsupported
+Sport combinations are rejected rather than guessed.
+German and English can be selected in app settings. Changing language recreates
+the screen and disconnects the device after confirmation; some technical
+messages remain in German. Profile data is refreshed approximately once per
+minute in the foreground and marked stale when no fresh reading arrives.
+Profile switching requires confirmed standby and a complete, validated target
+snapshot read during the current F6 connection, with the same maximum speed as
+the current profile. Snapshots are cleared on disconnection. Because the app
+can read only the active profile, other profiles normally cannot be selected
+until they have been observed as active during that connection. After a write,
+the app verifies the profile and all parameters; on failure the device state
+may need checking.
 
-The cockpit and setup are still under development and have not been tested on
-the device. Test only with the drive secured off the wheelchair and accessible
+The new cockpit, setup, language and settings have not been tested on the device.
+Test only with the drive secured off the wheelchair and accessible
 physical shutdown paths. The short stop is not an emergency stop.
 
 ## Build and test

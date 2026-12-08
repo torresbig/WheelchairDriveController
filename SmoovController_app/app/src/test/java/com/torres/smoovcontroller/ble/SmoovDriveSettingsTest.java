@@ -68,6 +68,25 @@ public class SmoovDriveSettingsTest {
                 settings.toMyWritePayload(null, null, null, null, SmoovDriveSettings.PerformanceMode.SPORT));
     }
 
+    @Test
+    public void performanceUsesSpeedBoundariesWithoutChangingSpeed() {
+        int[] speeds = {1111, 1112, 1944, 1945, 2222, 2223, 2500, 2501, 2777, 2778};
+        int[] soft = {32, 22, 22, 12, 12, 12, 12, 12, 12, 12};
+        int[] sport = {6, 6, 6, 7, 7, 8, 8, 10, 10};
+        for (int i = 0; i < speeds.length; i++) {
+            byte[] snapshot = {40, (byte) (speeds[i] >>> 8), (byte) speeds[i], 38, 22, 50, 16, 0, 50, 0, 50};
+            SmoovDriveSettings settings = new SmoovDriveSettings(snapshot);
+            byte[] softWrite = settings.toMyWritePayload(null, null, null, null, SmoovDriveSettings.PerformanceMode.SOFT);
+            assertEquals(soft[i], softWrite[7] & 0xff);
+            assertEquals(snapshot[1], softWrite[2]);
+            assertEquals(snapshot[2], softWrite[3]);
+            if (i < sport.length) {
+                byte[] sportWrite = settings.toMyWritePayload(null, null, null, null, SmoovDriveSettings.PerformanceMode.SPORT);
+                assertEquals(sport[i], sportWrite[7] & 0xff);
+            }
+        }
+    }
+
     @Test(expected = IllegalArgumentException.class)
     public void rejectsUnknownMySupport() {
         new SmoovDriveSettings(new byte[11]).toMyWritePayload(54, null, null);
