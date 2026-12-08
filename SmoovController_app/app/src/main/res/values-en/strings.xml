@@ -1,5 +1,8 @@
 <resources>
     <string name="app_name">SmoovController</string>
+    <string name="nav_control">Control</string>
+    <string name="nav_settings">Settings</string>
+    <string name="nav_connection">Connection</string>
     <string name="wizard_title">Set up SMOOV</string>
     <string name="wizard_restart">Set up SMOOV again</string>
     <string name="wizard_restart_warning">Setting up again may change the previous pairing, even if setup is not completed. The saved device selection is replaced only after the new connection succeeds. Continue?</string>
@@ -16,6 +19,7 @@
     <string name="wizard_search_control_help">The app searches for the control unit automatically.</string>
     <string name="connect_discovered_device">Connect to this device?</string>
     <string name="select_discovered_device">Which device should be connected?</string>
+    <string name="copy_diagnostics">Copy diagnostics</string>
     <string name="wizard_wait_control">Checking the control unit connection. Please wait …</string>
     <string name="wizard_complete">Setup complete</string>
     <string name="wizard_complete_help">The control unit is connected and ready to use.</string>

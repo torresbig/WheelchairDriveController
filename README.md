@@ -24,7 +24,9 @@ is temporarily disabled. Older PIN-protected data is left untouched but is not
 migrated; scan both QR codes again and previously saved profiles are unavailable.
 
 The settings include the light, charging LEDs, buzzer, mounting side and
-standby/shutdown times. Device changes are read back. Queued profile, buzzer, mounting-side and timer writes are
+standby/shutdown times. The bottom navigation separates the cockpit, settings
+and connection/diagnostics; it is unavailable while setup is open. Device changes
+are read back. Queued profile, buzzer, mounting-side and timer writes are
 discarded before GATT start after a timeout, loss of the confirmed session or
 any observed mode change. Queued LED writes are discarded after a timeout or
 connection loss without requiring standby.

@@ -42,6 +42,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.torres.smoovcontroller.ble.SmoovBleController
 import com.torres.smoovcontroller.ble.SmoovDriveSettings
 import com.torres.smoovcontroller.ble.SmoovBleController.ConnectionState
@@ -150,6 +151,7 @@ class MainActivity : AppCompatActivity() {
     private var discoveryLabels: ArrayAdapter<String>? = null
     private var discoveryStartedAt = 0L
     private var discoveryResults = 0
+    private var discoveryNamedResults = 0
     private val finishDiscovery = Runnable { finishDiscovery() }
     private val reconnect = Runnable {
         reconnectPending = false
@@ -210,16 +212,25 @@ class MainActivity : AppCompatActivity() {
         val btnSpeedUp = findViewById<Button>(R.id.btnSpeedUp)
         val btnSpeedDown = findViewById<Button>(R.id.btnSpeedDown)
 
-        findViewById<Button>(R.id.btnOpenSettings).setOnClickListener {
-            endSpeedHold()
-            firstStandbyPlusAt = -1
-            findViewById<View>(R.id.cockpit).visibility = View.GONE
-            findViewById<View>(R.id.mainScroll).visibility = View.VISIBLE
+        val navigation = findViewById<BottomNavigationView>(R.id.bottomNavigation)
+        navigation.setOnItemSelectedListener { item ->
+            if (setupStep != null) return@setOnItemSelectedListener false
+            val control = item.itemId == R.id.navControl
+            if (!control) {
+                endSpeedHold()
+                firstStandbyPlusAt = -1
+            }
+            findViewById<View>(R.id.cockpit).visibility = if (control) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.mainScroll).visibility = if (control) View.GONE else View.VISIBLE
+            findViewById<View>(R.id.settingsGroup).visibility =
+                if (item.itemId == R.id.navSettings) View.VISIBLE else View.GONE
+            findViewById<View>(R.id.connectionGroup).visibility =
+                if (item.itemId == R.id.navConnection) View.VISIBLE else View.GONE
+            findViewById<android.widget.ScrollView>(R.id.mainScroll).scrollTo(0, 0)
+            true
         }
-        findViewById<Button>(R.id.btnBackToCockpit).setOnClickListener {
-            findViewById<View>(R.id.mainScroll).visibility = View.GONE
-            findViewById<View>(R.id.cockpit).visibility = View.VISIBLE
-        }
+        findViewById<Button>(R.id.btnOpenSettings).setOnClickListener { navigation.selectedItemId = R.id.navSettings }
+        findViewById<Button>(R.id.btnBackToCockpit).setOnClickListener { navigation.selectedItemId = R.id.navControl }
         findViewById<Button>(R.id.btnSetupWizard).setOnClickListener {
             autoConnectRequested = false
             autoControlRequested = false
@@ -229,9 +240,11 @@ class MainActivity : AppCompatActivity() {
             startSetupWizard()
         }
         findViewById<Button>(R.id.wizardCancel).setOnClickListener { closeSetupWizard() }
+        findViewById<Button>(R.id.wizardCopyDiagnostics).setOnClickListener { copyDiagnostics() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (setupStep != null) closeSetupWizard()
+                else if (navigation.selectedItemId != R.id.navControl) navigation.selectedItemId = R.id.navControl
                 else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
@@ -1374,6 +1387,7 @@ class MainActivity : AppCompatActivity() {
         if (!discoverySelectionPending) foundDevices.clear()
         discoveryStartedAt = SystemClock.elapsedRealtime()
         discoveryResults = 0
+        discoveryNamedResults = 0
         setupDiagnostic("Suche gestartet: ${target.name}")
         val scan = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
@@ -1382,10 +1396,12 @@ class MainActivity : AppCompatActivity() {
                         try {
                             discoveryResults++
                             val name = result.scanRecord?.deviceName ?: result.device.name ?: return@runOnUiThread
+                            discoveryNamedResults++
                             if (matchesDiscoveryName(target, name)) {
                                 addDiscoveredDevice(target, result.device.address, name)
                             }
                         } catch (e: SecurityException) {
+                            setupDiagnostic("Suchergebnis nicht lesbar: Bluetooth-Berechtigung fehlt")
                             stopDiscoveryScan()
                             discoveryTarget = null
                             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_revoked)
@@ -1447,7 +1463,7 @@ class MainActivity : AppCompatActivity() {
         val target = discoveryTarget ?: return
         stopDiscoveryScan()
         setupDiagnostic("Suche beendet: ${target.name}, ${SystemClock.elapsedRealtime() - discoveryStartedAt} ms, " +
-            "$discoveryResults Meldungen, ${foundDevices.size} passende Geräte")
+            "$discoveryResults Meldungen, $discoveryNamedResults mit Namen, ${foundDevices.size} passende Geräte")
         if (foundDevices.isEmpty()) {
             discoveryTarget = null
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.no_device_found)
@@ -1513,7 +1529,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun chooseDiscoveredDevice(target: DiscoveryTarget, selected: Int) {
         val selectedAddress = foundDevices.keys.elementAt(selected)
-        setupDiagnostic("Geräteauswahl: ${target.name}, Auswahl ${selected + 1} von ${foundDevices.size}")
+        setupDiagnostic("Geräteauswahl: ${target.name}, Auswahl ${selected + 1} von ${foundDevices.size}, " +
+            "${SystemClock.elapsedRealtime() - discoveryStartedAt} ms")
         stopDiscoveryScan()
         discoveryTarget = null
         discoverySelectionPending = false
@@ -1580,6 +1597,8 @@ class MainActivity : AppCompatActivity() {
         discoveryLabels = null
         findViewById<View>(R.id.setupWizard).visibility = View.GONE
         findViewById<View>(R.id.cockpit).visibility = View.VISIBLE
+        findViewById<View>(R.id.mainScroll).visibility = View.GONE
+        findViewById<BottomNavigationView>(R.id.bottomNavigation).selectedItemId = R.id.navControl
     }
 
     private fun updateSetupWizard() {

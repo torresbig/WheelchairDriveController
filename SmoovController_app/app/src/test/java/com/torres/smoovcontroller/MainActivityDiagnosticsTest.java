@@ -46,6 +46,7 @@ import java.util.Map;
 import com.torres.smoovcontroller.ble.SmoovBleController;
 import com.torres.smoovcontroller.ble.SmoovKeyStore;
 import com.torres.smoovcontroller.ble.SmoovDriveSettings;
+import com.google.android.material.bottomnavigation.BottomNavigationView;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, qualifiers = "de")
@@ -630,9 +631,12 @@ public class MainActivityDiagnosticsTest {
         add.invoke(activity, power, "02:00:00:00:00:02", "smoov_test2");
         assertEquals(2, several.getListView().getCount());
         assertTrue(!several.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        several.getListView().setItemChecked(1, true);
         several.getListView().performItemClick(
                 several.getListView().getChildAt(1), 1, several.getListView().getItemIdAtPosition(1));
+        assertTrue(several.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
         several.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
         assertEquals("02:00:00:00:00:02", address.getText().toString());
         controllerField.set(activity, original);
         lifecycle.destroy();
@@ -1174,12 +1178,36 @@ public class MainActivityDiagnosticsTest {
     public void cockpitNavigationPreservesDiagnostics() {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE) {
+            activity.findViewById(R.id.wizardCancel).performClick();
+        }
+        BottomNavigationView navigation = activity.findViewById(R.id.bottomNavigation);
         assertEquals(View.VISIBLE, activity.findViewById(R.id.cockpit).getVisibility());
-        activity.findViewById(R.id.btnOpenSettings).performClick();
+        navigation.setSelectedItemId(R.id.navSettings);
         assertEquals(View.VISIBLE, activity.findViewById(R.id.mainScroll).getVisibility());
         assertEquals(View.GONE, activity.findViewById(R.id.cockpit).getVisibility());
-        activity.findViewById(R.id.btnBackToCockpit).performClick();
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.settingsGroup).getVisibility());
+        assertEquals(View.GONE, activity.findViewById(R.id.connectionGroup).getVisibility());
+        navigation.setSelectedItemId(R.id.navConnection);
+        assertEquals(View.GONE, activity.findViewById(R.id.settingsGroup).getVisibility());
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.connectionGroup).getVisibility());
+        navigation.setSelectedItemId(R.id.navControl);
         assertEquals(View.VISIBLE, activity.findViewById(R.id.cockpit).getVisibility());
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void setupBlocksBottomNavigation() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Method show = MainActivity.class.getDeclaredMethod("startSetupWizard");
+        show.setAccessible(true);
+        show.invoke(activity);
+        BottomNavigationView navigation = activity.findViewById(R.id.bottomNavigation);
+        navigation.setSelectedItemId(R.id.navSettings);
+        assertEquals(R.id.navControl, navigation.getSelectedItemId());
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.setupWizard).getVisibility());
+        assertEquals(View.GONE, activity.findViewById(R.id.mainScroll).getVisibility());
         lifecycle.destroy();
     }
 

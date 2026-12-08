@@ -1,5 +1,8 @@
 <resources>
     <string name="app_name">SmoovController</string>
+    <string name="nav_control">Steuerung</string>
+    <string name="nav_settings">Einstellungen</string>
+    <string name="nav_connection">Verbindung</string>
     <string name="wizard_title">SMOOV einrichten</string>
     <string name="wizard_restart">SMOOV neu einrichten</string>
     <string name="wizard_restart_warning">Eine neue Einrichtung kann die bisherige Kopplung ändern, auch wenn sie nicht abgeschlossen wird. Die gespeicherte Geräteauswahl wird erst nach erfolgreicher neuer Verbindung ersetzt. Fortfahren?</string>
@@ -16,6 +19,7 @@
     <string name="wizard_search_control_help">Die App sucht automatisch nach der Bedieneinheit.</string>
     <string name="connect_discovered_device">Mit diesem Gerät verbinden?</string>
     <string name="select_discovered_device">Welches Gerät verbinden?</string>
+    <string name="copy_diagnostics">Diagnose kopieren</string>
     <string name="wizard_wait_control">Verbindung zur Bedieneinheit wird geprüft. Bitte warten …</string>
     <string name="wizard_complete">Einrichtung abgeschlossen</string>
     <string name="wizard_complete_help">Die Bedieneinheit ist verbunden und die Steuerung bereit.</string>
