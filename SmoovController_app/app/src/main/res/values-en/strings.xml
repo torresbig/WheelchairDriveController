@@ -4,7 +4,7 @@
     <string name="wizard_restart">Set up SMOOV again</string>
     <string name="wizard_restart_warning">Setting up again may change the previous pairing, even if setup is not completed. The saved device selection is replaced only after the new connection succeeds. Continue?</string>
     <string name="wizard_search_power">1 / 4 · Find drive</string>
-    <string name="wizard_search_power_help">Turn on the SMOOV. Search for the drive and confirm the device found.</string>
+    <string name="wizard_search_power_help">Turn on the SMOOV. The app searches for the drive automatically.</string>
     <string name="wizard_wait_power">Connecting to the drive. Please wait …</string>
     <string name="wizard_power_qr">2 / 4 · Drive QR</string>
     <string name="wizard_power_qr_help">Scan the drive QR code. The connection will then be verified.</string>
@@ -13,7 +13,7 @@
     <string name="wizard_control_qr_help">The drive is verified. Now scan the control unit QR code.</string>
     <string name="wizard_wait_key">Pairing the control unit. Please wait …</string>
     <string name="wizard_search_control">4 / 4 · Find control unit</string>
-    <string name="wizard_search_control_help">Search for the control unit and confirm the device found.</string>
+    <string name="wizard_search_control_help">The app searches for the control unit automatically.</string>
     <string name="wizard_wait_control">Checking the control unit connection. Please wait …</string>
     <string name="wizard_complete">Setup complete</string>
     <string name="wizard_complete_help">The control unit is connected and ready to use.</string>
@@ -77,7 +77,7 @@
     <string name="clear">Clear</string>
     <string name="no_diagnostics">No diagnostic events yet.</string>
     <string name="language">Language</string>
-    <string name="language_warning">The app will restart and any current connection will be disconnected. You will need to enter your PIN again. Parts of the interface and technical messages have not yet been translated.</string>
+    <string name="language_warning">The app will restart and any current connection will be disconnected. Parts of the interface and technical messages have not yet been translated.</string>
     <string name="cancel">Cancel</string>
     <string name="close">Close</string>
     <string name="apply">Apply</string>
@@ -165,7 +165,7 @@
     <string name="different_drive_question">Set up a different drive?</string>
     <string name="different_drive_warning">The previous setup remains saved until the new connection is confirmed.</string>
     <string name="control_pairing_title">Control unit ↔ drive</string>
-    <string name="control_pairing_help">After scanning the control unit QR code, this app sends the control unit key over the existing BLE connection to the power unit. After the ACK, the 32 session can be prepared with your confirmation. Driving controls are available once the 32 session has started.</string>
+    <string name="control_pairing_help">After scanning the control unit QR code, the app transfers the control unit key and starts the 32 session automatically. Driving controls are available once the session has started.</string>
     <string name="first_power_qr">Connect and scan the drive QR code first</string>
     <string name="repair_control_question">Pair control unit again?</string>
     <string name="repair_control_warning">The existing key is replaced after confirmation by the drive. The previous pairing may no longer work afterward, even if the new setup fails. You may need the control unit QR code again.</string>
@@ -204,7 +204,7 @@
     <string name="phone">Telephone</string>
     <string name="mobile">Mobile</string>
     <string name="email">Email</string>
-    <string name="personal_local">Stored locally and protected by PIN only.</string>
+    <string name="personal_local">Stored locally and encrypted; currently not protected by a PIN.</string>
     <string name="save">Save</string>
     <string name="personal_save_error">Could not save personal information</string>
     <string name="personal_process_error">Could not process personal information</string>

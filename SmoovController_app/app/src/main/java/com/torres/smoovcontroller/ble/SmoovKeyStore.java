@@ -17,17 +17,24 @@ public class SmoovKeyStore {
 
     private static final String TAG = "SmoovKeyStore";
 
-    private static final String PREFS_NAME = "smoov_enc_keys";
+    private static final String PREFS_NAME = "smoov_enc_keys_no_pin";
 
     private final android.content.Context context;
+    private final android.content.SharedPreferences suppliedPrefs;
     private final java.util.Map<String, byte[]> cache = new java.util.HashMap<>();
     private SmoovPinStore pinStore;
 
     public SmoovKeyStore(android.content.Context context) {
+        this(context, null);
+    }
+
+    SmoovKeyStore(android.content.Context context, android.content.SharedPreferences suppliedPrefs) {
         this.context = context.getApplicationContext();
+        this.suppliedPrefs = suppliedPrefs;
     }
 
     private android.content.SharedPreferences getPrefs() {
+        if (suppliedPrefs != null) return suppliedPrefs;
         try {
             String masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC);
             return EncryptedSharedPreferences.create(
@@ -65,39 +72,55 @@ public class SmoovKeyStore {
     }
 
     public synchronized void reset() {
-        pinStore().reset();
+        if (isPinConfigured()) {
+            pinStore().reset();
+        } else if (!getPrefs().edit().clear().commit()) {
+            throw new IllegalStateException("Einrichtung konnte nicht gelöscht werden");
+        }
         cache.clear();
     }
 
+    private void putValue(String name, String value) {
+        if (isPinConfigured()) {
+            pinStore().put(name, value);
+        } else if (!getPrefs().edit().putString(name, value).commit()) {
+            throw new IllegalStateException("Einrichtung konnte nicht gespeichert werden");
+        }
+    }
+
+    private String getValue(String name) {
+        return isPinConfigured() ? pinStore().get(name) : getPrefs().getString(name, null);
+    }
+
     public synchronized void saveDeviceAddress(String address) {
-        pinStore().put("_device_address", address);
+        putValue("_device_address", address);
     }
 
     public synchronized String loadDeviceAddress() {
-        return pinStore().get("_device_address");
+        return getValue("_device_address");
     }
 
     public synchronized void saveControlAddress(String powerAddress, String controlAddress) {
-        pinStore().put("_control_address:" + powerAddress, controlAddress);
+        putValue("_control_address:" + powerAddress, controlAddress);
     }
 
     public synchronized String loadControlAddress(String powerAddress) {
-        return pinStore().get("_control_address:" + powerAddress);
+        return getValue("_control_address:" + powerAddress);
     }
 
     public synchronized void savePersonalData(String data) {
-        pinStore().put("_personal_data", data);
+        putValue("_personal_data", data);
     }
 
     public synchronized String loadPersonalData() {
-        return pinStore().get("_personal_data");
+        return getValue("_personal_data");
     }
 
     public synchronized void saveDriveProfile(String powerAddress, int profile, byte[] settings) {
         if (powerAddress == null || profile < 2 || profile > 5 || settings == null || settings.length != 11) {
             throw new IllegalArgumentException("Ungültige Geräteadresse oder Fahrprofildaten");
         }
-        pinStore().put("_drive_profile:" + powerAddress + ":" + profile,
+        putValue("_drive_profile:" + powerAddress + ":" + profile,
                 android.util.Base64.encodeToString(settings, android.util.Base64.NO_WRAP));
     }
 
@@ -105,7 +128,7 @@ public class SmoovKeyStore {
         if (powerAddress == null || profile < 2 || profile > 5) {
             throw new IllegalArgumentException("Ungültige Geräteadresse oder Fahrprofil");
         }
-        String value = pinStore().get("_drive_profile:" + powerAddress + ":" + profile);
+        String value = getValue("_drive_profile:" + powerAddress + ":" + profile);
         if (value == null) return null;
         try {
             byte[] settings = android.util.Base64.decode(value, android.util.Base64.NO_WRAP);

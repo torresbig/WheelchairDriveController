@@ -248,12 +248,93 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
+    public void restoringStoredControlKeyRequiresReadyPowerAndNoControlConnection() throws Exception {
+        set("controlProbeKey", new byte[16]);
+        assertFalse(controller.restoreStoredControlUnitKey());
+        set("cuGatt", null);
+        set("puAesConfirmed", false);
+        assertFalse(controller.restoreStoredControlUnitKey());
+        set("puAesConfirmed", true);
+        assertTrue(controller.restoreStoredControlUnitKey());
+        assertFalse(controller.restoreStoredControlUnitKey());
+    }
+
+    @Test
+    public void invalidPowerQrDoesNotReplaceCurrentKey() throws Exception {
+        byte[] current = new byte[16];
+        set("powerUnitKey", current);
+        set("puAesConfirmed", false);
+        set("puAesActive", false);
+        try {
+            controller.setQrCode("~~~~~~~~~~~~~~~~~~~~~~");
+            org.junit.Assert.fail("invalid QR accepted");
+        } catch (IllegalArgumentException expected) {
+            assertArrayEquals(new byte[16], (byte[]) get("powerUnitKey"));
+        }
+    }
+
+    @Test
+    public void onlyProbeResponseTimeoutTriggersRecoveryCallback() throws Exception {
+        List<String> events = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onControlProbeResponseTimeout() {
+                events.add("response timeout");
+            }
+        });
+        Field stage = controller.getClass().getDeclaredField("controlProbeStage");
+        stage.setAccessible(true);
+        Method startTimeout = controller.getClass().getDeclaredMethod("startControlProbeTimeout", String.class);
+        startTimeout.setAccessible(true);
+        Object wait = Arrays.stream(stage.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_RESPONSE")).findFirst().get();
+        stage.set(controller, wait);
+        startTimeout.invoke(controller, "Anwendungsantwort");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
+        assertEquals(Arrays.asList("response timeout"), events);
+
+        Object cccd = Arrays.stream(stage.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("CCCD")).findFirst().get();
+        stage.set(controller, cccd);
+        startTimeout.invoke(controller, "Notification");
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(10));
+        assertEquals(Arrays.asList("response timeout"), events);
+    }
+
+    @Test
+    public void restoredControlKeyReportsOnlyCorrelatedResult() throws Exception {
+        List<Boolean> results = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onStoredControlKeyRestored(boolean success) {
+                results.add(success);
+            }
+        });
+        set("puAddress", "02:00:00:00:00:01");
+        set("keyStore", mock(SmoovKeyStore.class));
+        set("pendingControlUnitKey", new byte[16]);
+        set("controlUnitKeyPending", true);
+        set("pendingControlUnitKeyFromStore", true);
+        Method handle = controller.getClass().getDeclaredMethod("handleControlUnitKeyResponse", byte[].class);
+        handle.setAccessible(true);
+        handle.invoke(controller, (Object) new byte[] {(byte) 0x80});
+        assertEquals(Arrays.asList(false), results);
+        set("pendingControlUnitKey", new byte[16]);
+        set("controlUnitKeyPending", true);
+        set("pendingControlUnitKeyFromStore", true);
+        handle.invoke(controller, (Object) new byte[] {0});
+        assertEquals(Arrays.asList(false, true), results);
+    }
+
+    @Test
     public void controlAddressIsSavedOnlyAfterSuccessfulProbe() throws Exception {
         SmoovKeyStore keyStore = mock(SmoovKeyStore.class);
         when(keyStore.isPinConfigured()).thenReturn(true);
         when(keyStore.loadKey(any())).thenReturn(new byte[16]);
         set("keyStore", keyStore);
         set("puAddress", "02:00:00:00:00:01");
+        set("powerUnitKey", new byte[16]);
+        set("controlProbeKey", new byte[16]);
         set("cuGatt", null);
         set("puAesConfirmed", false);
         assertFalse(controller.setControlEndpointAddress("02:00:00:00:00:02"));
@@ -279,6 +360,8 @@ public class SmoovBleControllerQueueTest {
         when(keyStore.loadKey(any())).thenReturn(new byte[16]);
         set("keyStore", keyStore);
         set("puAddress", "02:00:00:00:00:01");
+        set("powerUnitKey", new byte[16]);
+        set("controlProbeKey", new byte[16]);
         set("cuGatt", null);
         doThrow(new IllegalStateException("storage failure")).when(keyStore)
                 .saveControlAddress("02:00:00:00:00:01", "02:00:00:00:00:02");
@@ -297,6 +380,24 @@ public class SmoovBleControllerQueueTest {
         set("puAddress", "02:00:00:00:00:01");
         set("cuGatt", null);
         assertTrue(controller.setControlEndpointAddress("02:00:00:00:00:02"));
+        Method finish = controller.getClass().getDeclaredMethod("finishControlProbe");
+        finish.setAccessible(true);
+        finish.invoke(controller);
+        verify(keyStore, never()).saveControlAddress(any(), any());
+        verify(keyStore, never()).saveDeviceAddress(any());
+    }
+
+    @Test
+    public void staleStoredKeysDoNotSaveNewControlAddress() throws Exception {
+        SmoovKeyStore keyStore = mock(SmoovKeyStore.class);
+        when(keyStore.loadKey(any())).thenReturn(new byte[16]);
+        set("keyStore", keyStore);
+        set("puAddress", "02:00:00:00:00:01");
+        set("cuAddress", "02:00:00:00:00:02");
+        set("powerUnitKey", new byte[16]);
+        byte[] currentControlKey = new byte[16];
+        currentControlKey[0] = 1;
+        set("controlProbeKey", currentControlKey);
         Method finish = controller.getClass().getDeclaredMethod("finishControlProbe");
         finish.setAccessible(true);
         finish.invoke(controller);

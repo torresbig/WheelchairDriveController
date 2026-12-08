@@ -601,7 +601,7 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
-    public void discoveryRequiresConfirmationForOneAndSelectionForSeveral() throws Exception {
+    public void discoveryAutomaticallySelectsOneAndOffersSelectionForSeveral() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
         Field controllerField = MainActivity.class.getDeclaredField("controller");
@@ -625,17 +625,6 @@ public class MainActivityDiagnosticsTest {
         target.set(activity, power);
         found.put("02:00:00:00:00:01", "smoov_test");
         finish.invoke(activity);
-        AlertDialog one = (AlertDialog) ShadowDialog.getLatestDialog();
-        assertEquals("", address.getText().toString());
-        one.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        assertEquals("", address.getText().toString());
-
-        target.set(activity, power);
-        finish.invoke(activity);
-        one = (AlertDialog) ShadowDialog.getLatestDialog();
-        one.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        shadowOf(Looper.getMainLooper()).idle();
         assertEquals("02:00:00:00:00:01", address.getText().toString());
         address.setText("");
 
@@ -733,6 +722,73 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
+    public void setupQueuesQrLaunchUntilActivityIsForeground() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, false);
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        Object wait = java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_POWER")).findFirst().get();
+        step.set(activity, wait);
+        when(controller.canScanPowerUnitQrCode()).thenReturn(true);
+        Method update = MainActivity.class.getDeclaredMethod("updateSetupWizard");
+        update.setAccessible(true);
+        update.invoke(activity);
+        Field pending = MainActivity.class.getDeclaredField("automaticQrPending");
+        pending.setAccessible(true);
+        assertTrue(pending.getBoolean(activity));
+        assertEquals("POWER_QR", step.get(activity).toString());
+        when(controller.canScanPowerUnitQrCode()).thenReturn(false);
+        when(controller.canScanControlUnitQrCode()).thenReturn(false);
+        update.invoke(activity);
+        assertTrue(pending.getBoolean(activity));
+
+        shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.CAMERA);
+        Field launcherField = MainActivity.class.getDeclaredField("qrScanLauncher");
+        launcherField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions> launcher =
+                mock(androidx.activity.result.ActivityResultLauncher.class);
+        launcherField.set(activity, launcher);
+        when(controller.canScanPowerUnitQrCode()).thenReturn(true);
+        foreground.setBoolean(activity, true);
+        Method start = MainActivity.class.getDeclaredMethod("startPendingSetupQr");
+        start.setAccessible(true);
+        start.invoke(activity);
+        start.invoke(activity);
+        verify(launcher, times(1)).launch(
+                org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));
+        clearInvocations(launcher);
+        Field qrTarget = MainActivity.class.getDeclaredField("qrTarget");
+        qrTarget.setAccessible(true);
+        qrTarget.set(activity, null);
+        Object waitAes = java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_AES")).findFirst().get();
+        step.set(activity, waitAes);
+        foreground.setBoolean(activity, false);
+        when(controller.canScanControlUnitQrCode()).thenReturn(true);
+        update.invoke(activity);
+        assertEquals("CONTROL_QR", step.get(activity).toString());
+        foreground.setBoolean(activity, true);
+        start.invoke(activity);
+        start.invoke(activity);
+        assertEquals("CONTROL_UNIT", qrTarget.get(activity).toString());
+        verify(launcher, times(1)).launch(
+                org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
     public void setupCancellationStopsAutomaticConnectionAndAllowsRestart() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
@@ -806,7 +862,119 @@ public class MainActivityDiagnosticsTest {
         assertEquals("SEARCH_CONTROL", step.get(activity).toString());
         when(controller.isControlUnitReadyForCommands()).thenReturn(true);
         update.invoke(activity);
-        assertEquals("COMPLETE", step.get(activity).toString());
+        assertEquals(null, step.get(activity));
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.cockpit).getVisibility());
+        assertEquals(View.GONE, activity.findViewById(R.id.setupWizard).getVisibility());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void controlDiscoveryAutomaticallyUsesSingleDeviceButNotAmbiguousResults() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.setControlEndpointAddress(anyString())).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field target = MainActivity.class.getDeclaredField("discoveryTarget");
+        target.setAccessible(true);
+        Object control = java.util.Arrays.stream(target.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("CONTROL_UNIT")).findFirst().get();
+        Field devices = MainActivity.class.getDeclaredField("foundDevices");
+        devices.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        Map<String, String> found = (Map<String, String>) devices.get(activity);
+        Method finish = MainActivity.class.getDeclaredMethod("finishDiscovery");
+        finish.setAccessible(true);
+        target.set(activity, control);
+        found.clear();
+        found.put("02:00:00:00:00:01", "O10CU_first");
+        finish.invoke(activity);
+        verify(controller).setControlEndpointAddress("02:00:00:00:00:01");
+        clearInvocations(controller);
+        target.set(activity, control);
+        found.put("02:00:00:00:00:02", "O10CU_second");
+        finish.invoke(activity);
+        verify(controller, never()).setControlEndpointAddress(anyString());
+        AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals(2, choices.getListView().getCount());
+        choices.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void probeTimeoutRestoresSavedKeyOnceBeforeRetryingControlSession() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        for (String name : new String[] {"foreground", "pinUnlocked", "autoConnectRequested",
+                "autoControlRequested", "storedSetupReady"}) {
+            Field flag = MainActivity.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(activity, true);
+        }
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        SmoovBleController.StatusCallback callback =
+                (SmoovBleController.StatusCallback) callbackField.get(activity);
+        callback.onControlProbeResponseTimeout();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller).disconnect();
+        when(controller.isAesCommunicationReady()).thenReturn(true);
+        when(controller.restoreStoredControlUnitKey()).thenReturn(true);
+        Method start = MainActivity.class.getDeclaredMethod("startAutomaticControlIfReady");
+        start.setAccessible(true);
+        start.invoke(activity);
+        start.invoke(activity);
+        verify(controller, times(1)).restoreStoredControlUnitKey();
+        verify(controller, never()).startControlEndpointSession();
+        when(controller.canSwitchToControlEndpoint()).thenReturn(true);
+        when(controller.hasControlEndpointAddress()).thenReturn(true);
+        when(controller.startControlEndpointSession()).thenReturn(true);
+        callback.onStoredControlKeyRestored(true);
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller).startControlEndpointSession();
+        callback.onControlProbeResponseTimeout();
+        shadowOf(Looper.getMainLooper()).idle();
+        Field auto = MainActivity.class.getDeclaredField("autoControlRequested");
+        auto.setAccessible(true);
+        assertTrue(!auto.getBoolean(activity));
+        verify(controller, times(1)).restoreStoredControlUnitKey();
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void rejectedStoredKeyStopsRecoveryWithoutStartingControlSession() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        for (String name : new String[] {"restoreControlKey", "restoreControlKeyStarted",
+                "autoConnectRequested", "autoControlRequested"}) {
+            Field flag = MainActivity.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(activity, true);
+        }
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callbackField.get(activity)).onStoredControlKeyRestored(false);
+        shadowOf(Looper.getMainLooper()).idle();
+        Field auto = MainActivity.class.getDeclaredField("autoControlRequested");
+        auto.setAccessible(true);
+        assertTrue(!auto.getBoolean(activity));
+        verify(controller, never()).startControlEndpointSession();
         controllerField.set(activity, original);
         lifecycle.destroy();
     }

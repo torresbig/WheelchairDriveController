@@ -21,6 +21,52 @@ import org.robolectric.annotation.Config;
 @Config(sdk = 34, manifest = Config.NONE)
 public class SmoovPinStoreTest {
     @Test
+    public void noPinStoreRestoresSetupAndProfilesWithoutTouchingOldPinData() {
+        Context context = RuntimeEnvironment.getApplication();
+        SharedPreferences oldPrefs = context.getSharedPreferences("old-pin-setup", Context.MODE_PRIVATE);
+        SharedPreferences newPrefs = context.getSharedPreferences("new-no-pin-setup", Context.MODE_PRIVATE);
+        oldPrefs.edit().clear().commit();
+        newPrefs.edit().clear().commit();
+        SmoovPinStore oldVault = new SmoovPinStore(oldPrefs);
+        oldVault.configure("1234".toCharArray());
+        oldVault.put("_device_address", "old-device");
+        oldVault.lock();
+
+        SmoovKeyStore store = new SmoovKeyStore(context, newPrefs);
+        byte[] settings = {40, 4, 87, 38, 22, 45, 16, 0, 50, 0, 85};
+        store.saveDeviceAddress("new-device");
+        store.saveControlAddress("new-device", "control");
+        store.saveKey("PU:new-device", new byte[16]);
+        store.saveDriveProfile("new-device", 3, settings);
+
+        SmoovKeyStore restarted = new SmoovKeyStore(context, newPrefs);
+        assertFalse(restarted.isPinConfigured());
+        assertEquals("new-device", restarted.loadDeviceAddress());
+        assertEquals("control", restarted.loadControlAddress("new-device"));
+        assertArrayEquals(new byte[16], restarted.loadKey("PU:new-device"));
+        assertArrayEquals(settings, restarted.loadDriveProfile("new-device", 3));
+        assertTrue(oldVault.unlock("1234".toCharArray()));
+        assertEquals("old-device", oldVault.get("_device_address"));
+    }
+
+    @Test
+    public void noPinStoreReportsFailedWrites() {
+        SharedPreferences prefs = org.mockito.Mockito.mock(SharedPreferences.class);
+        SharedPreferences.Editor editor = org.mockito.Mockito.mock(SharedPreferences.Editor.class);
+        org.mockito.Mockito.when(prefs.edit()).thenReturn(editor);
+        org.mockito.Mockito.when(editor.putString(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString())).thenReturn(editor);
+        org.mockito.Mockito.when(editor.commit()).thenReturn(false);
+        SmoovKeyStore store = new SmoovKeyStore(RuntimeEnvironment.getApplication(), prefs);
+        try {
+            store.saveDeviceAddress("device");
+            fail("failed write accepted");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("gespeichert"));
+        }
+    }
+
+    @Test
     public void profilesAreEncryptedSeparatedByDeviceAndRestoredAfterUnlock() throws Exception {
         SharedPreferences prefs = RuntimeEnvironment.getApplication()
                 .getSharedPreferences("pin-drive-profiles", Context.MODE_PRIVATE);

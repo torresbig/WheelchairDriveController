@@ -53,6 +53,8 @@ public class SmoovBleController {
         default void onError(String message) {}
         default void onPairingStarted() {}
         default void onPairingCompleted(boolean success) {}
+        default void onControlProbeResponseTimeout() {}
+        default void onStoredControlKeyRestored(boolean success) {}
         default void onSocReadStarted() {}
         default void onSocReadFailed(String message) {}
         default void onSocUpdate(int puSoc, int cuSoc) {}
@@ -500,6 +502,10 @@ public class SmoovBleController {
             throw new IllegalStateException("Disconnect before changing the active Power Unit QR code");
         }
         byte[] key = SmoovKeyDerivation.qrToKey(qrCode);
+        if (key == null) {
+            notifyDiagnostic("PU-QR abgelehnt: ungültiges Format; Inhalt nicht protokolliert");
+            throw new IllegalArgumentException("Invalid QR code");
+        }
         if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
         powerUnitKey = key.clone();
         this.puEncryptor = new SmoovEncryptor(key);
@@ -568,6 +574,14 @@ public class SmoovBleController {
     }
 
     public boolean connectPowerUnit(String macAddress) {
+        return connectPowerUnit(macAddress, false);
+    }
+
+    public boolean connectPowerUnitForSetup(String macAddress) {
+        return connectPowerUnit(macAddress, true);
+    }
+
+    private boolean connectPowerUnit(String macAddress, boolean freshSetup) {
         if (!isBluetoothEnabled()) {
             Log.e(TAG, "Bluetooth not enabled");
             notifyError("Bluetooth not enabled");
@@ -585,11 +599,10 @@ public class SmoovBleController {
         controlUnitKeyAccepted = false;
         controlProbeCompleted = false;
         try {
-            controlProbeKey = keyStore.loadKey("CU:" + puAddress);
+            controlProbeKey = freshSetup ? null : keyStore.loadKey("CU:" + puAddress);
             if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
-            powerUnitKey = keyStore.loadKey("PU:" + puAddress);
-            String savedControlAddress = keyStore.isPinConfigured()
-                    ? keyStore.loadControlAddress(puAddress) : null;
+            powerUnitKey = freshSetup ? null : keyStore.loadKey("PU:" + puAddress);
+            String savedControlAddress = freshSetup ? null : keyStore.loadControlAddress(puAddress);
             cuAddress = savedControlAddress == null ? null : normalizeMacAddress(savedControlAddress);
             if (savedControlAddress != null && cuAddress == null) {
                 throw new IllegalStateException("Gespeicherte Bedieneinheit-Adresse ist ungültig");
@@ -605,13 +618,11 @@ public class SmoovBleController {
         clearBatteryRefresh();
         Arrays.fill(profileSnapshots, null);
         try {
-            if (keyStore.isPinConfigured()) {
-                for (int profile = 2; profile <= 5; profile++) {
-                    byte[] saved = keyStore.loadDriveProfile(puAddress, profile);
-                    if (saved != null) {
-                        new SmoovDriveSettings(saved).toMyWritePayload(null, null, null);
-                        profileSnapshots[profile] = saved;
-                    }
+            for (int profile = 2; profile <= 5; profile++) {
+                byte[] saved = keyStore.loadDriveProfile(puAddress, profile);
+                if (saved != null) {
+                    new SmoovDriveSettings(saved).toMyWritePayload(null, null, null);
+                    profileSnapshots[profile] = saved;
                 }
             }
         } catch (IllegalArgumentException | IllegalStateException e) {
@@ -869,7 +880,9 @@ public class SmoovBleController {
         if (controlProbeTimeout != null) mainHandler.removeCallbacks(controlProbeTimeout);
         controlProbeTimeout = () -> {
             controlProbeTimeout = null;
+            boolean responseTimeout = controlProbeStage == ControlProbeStage.WAIT_RESPONSE;
             failControlProbe("32: Timeout beim Warten auf " + waitingFor + "; Pairing-Status unbekannt");
+            if (responseTimeout && statusCallback != null) statusCallback.onControlProbeResponseTimeout();
         };
         mainHandler.postDelayed(controlProbeTimeout, 10000);
     }
@@ -881,14 +894,13 @@ public class SmoovBleController {
         controlProbeCompleted = true;
         if (puAddress != null && cuAddress != null) {
             try {
-                if (keyStore.isPinConfigured()) {
-                    if (keyStore.loadKey("PU:" + puAddress) == null ||
-                            keyStore.loadKey("CU:" + puAddress) == null) {
-                        throw new IllegalStateException("Confirmed keys are not stored");
-                    }
-                    keyStore.saveControlAddress(puAddress, cuAddress);
-                    keyStore.saveDeviceAddress(puAddress);
+                if (powerUnitKey == null || controlProbeKey == null ||
+                        !Arrays.equals(keyStore.loadKey("PU:" + puAddress), powerUnitKey) ||
+                        !Arrays.equals(keyStore.loadKey("CU:" + puAddress), controlProbeKey)) {
+                    throw new IllegalStateException("Confirmed keys are not stored");
                 }
+                keyStore.saveControlAddress(puAddress, cuAddress);
+                keyStore.saveDeviceAddress(puAddress);
             } catch (RuntimeException e) {
                 Log.e(TAG, "Failed to persist confirmed device addresses", e);
                 notifyError("Verbindung bestätigt, aber Geräteadressen konnten nicht sicher gespeichert werden");
@@ -1903,9 +1915,7 @@ public class SmoovBleController {
                     profileSnapshots[profile] = settings.toReadPayload();
                     if (puAddress != null) {
                         try {
-                            if (keyStore.isPinConfigured()) {
-                                keyStore.saveDriveProfile(puAddress, profile, profileSnapshots[profile]);
-                            }
+                            keyStore.saveDriveProfile(puAddress, profile, profileSnapshots[profile]);
                         } catch (IllegalStateException e) {
                             notifyError("Fahrprofil konnte nicht verschlüsselt gespeichert werden");
                         }
@@ -2785,6 +2795,12 @@ public class SmoovBleController {
         return sendControlUnitKey(controlUnitKey, false);
     }
 
+    public boolean restoreStoredControlUnitKey() {
+        if (!isAesCommunicationReady() || controlProbeKey == null || cuGatt != null
+                || controlUnitKeyPending || controlUnitKeyAccepted) return false;
+        return sendControlUnitKey(controlProbeKey, true);
+    }
+
     private boolean sendControlUnitKey(byte[] controlUnitKey, boolean fromStore) {
         if (controlUnitKey == null || controlUnitKey.length != 16) {
             notifyError("Bedieneinheit-Key muss genau 16 Byte enthalten");
@@ -2825,6 +2841,7 @@ public class SmoovBleController {
                 notifyError("Keine Bestätigung für den Bedieneinheit-Key erhalten");
                 if (wasStoredKey) {
                     notifyWorkflowStatus("Gespeicherter Key wurde nicht bestätigt. Bitte QR-Code der Bedieneinheit scannen.");
+                    if (statusCallback != null) statusCallback.onStoredControlKeyRestored(false);
                 } else {
                     notifyWorkflowStatus("Keine Key-Bestätigung erhalten. Bitte Bedieneinheit-QR erneut scannen.");
                 }
@@ -3273,6 +3290,7 @@ public class SmoovBleController {
             notifyError("Leere Antwort auf den Bedieneinheit-Key");
             notifyWorkflowStatus("Keine gültige Key-Bestätigung. QR-Code der Bedieneinheit erneut scannen.");
             pendingControlUnitKey = null;
+            if (wasStoredKey && statusCallback != null) statusCallback.onStoredControlKeyRestored(false);
             return;
         }
         if (payload[0] != SmoovProtocol.ACK) {
@@ -3282,6 +3300,7 @@ public class SmoovBleController {
                     ? "Gespeicherter Key wurde abgelehnt. Bitte QR-Code der Bedieneinheit erneut scannen."
                     : "Key abgelehnt. QR-Code prüfen und erneut scannen.");
             pendingControlUnitKey = null;
+            if (wasStoredKey && statusCallback != null) statusCallback.onStoredControlKeyRestored(false);
             return;
         }
         if (pendingControlUnitKey == null || puAddress == null) {
@@ -3308,6 +3327,7 @@ public class SmoovBleController {
                 ? "CU-Key-Write bestätigt und verschlüsselt gespeichert. Pairing-Abschluss unbekannt; die 32-Sitzung kann gestartet werden."
                 : "CU-Key-Write bestätigt, aber Speicherung fehlgeschlagen. Pairing-Abschluss unbekannt; die 32-Sitzung kann gestartet werden.");
         notifyDiagnostic("CU-Key-Write bestätigt; Pairing-Abschluss unbekannt, kein separater Pairing-Start gesendet");
+        if (wasStoredKey && statusCallback != null) statusCallback.onStoredControlKeyRestored(true);
         notifyReadinessChanged(); // Update UI: 32 drive commands now available
     }
 
@@ -3561,9 +3581,7 @@ public class SmoovBleController {
                 socRequest.complete();
                 if (powerUnitKey != null && puAddress != null) {
                     try {
-                        if (keyStore.isPinConfigured()) {
-                            keyStore.saveKey("PU:" + puAddress, powerUnitKey);
-                        }
+                        keyStore.saveKey("PU:" + puAddress, powerUnitKey);
                     } catch (RuntimeException e) {
                         Log.e(TAG, "Failed to persist confirmed power-unit setup", e);
                         notifyError("Antrieb verbunden, aber Einrichtung konnte nicht sicher gespeichert werden");

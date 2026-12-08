@@ -4,7 +4,7 @@
     <string name="wizard_restart">SMOOV neu einrichten</string>
     <string name="wizard_restart_warning">Eine neue Einrichtung kann die bisherige Kopplung ändern, auch wenn sie nicht abgeschlossen wird. Die gespeicherte Geräteauswahl wird erst nach erfolgreicher neuer Verbindung ersetzt. Fortfahren?</string>
     <string name="wizard_search_power">1 / 4 · Antrieb suchen</string>
-    <string name="wizard_search_power_help">Schalte den SMOOV ein. Suche den Antrieb und bestätige das gefundene Gerät.</string>
+    <string name="wizard_search_power_help">Schalte den SMOOV ein. Die App sucht automatisch nach dem Antrieb.</string>
     <string name="wizard_wait_power">Antrieb wird verbunden. Bitte warten …</string>
     <string name="wizard_power_qr">2 / 4 · Antriebs-QR</string>
     <string name="wizard_power_qr_help">Scanne den QR-Code des Antriebs. Anschließend wird die Verbindung bestätigt.</string>
@@ -13,7 +13,7 @@
     <string name="wizard_control_qr_help">Der Antrieb ist bestätigt. Scanne jetzt den QR-Code der Bedieneinheit.</string>
     <string name="wizard_wait_key">Bedieneinheit wird gekoppelt. Bitte warten …</string>
     <string name="wizard_search_control">4 / 4 · Bedieneinheit suchen</string>
-    <string name="wizard_search_control_help">Suche die Bedieneinheit und bestätige das gefundene Gerät.</string>
+    <string name="wizard_search_control_help">Die App sucht automatisch nach der Bedieneinheit.</string>
     <string name="wizard_wait_control">Verbindung zur Bedieneinheit wird geprüft. Bitte warten …</string>
     <string name="wizard_complete">Einrichtung abgeschlossen</string>
     <string name="wizard_complete_help">Die Bedieneinheit ist verbunden und die Steuerung bereit.</string>
@@ -77,7 +77,7 @@
     <string name="clear">Leeren</string>
     <string name="no_diagnostics">Noch keine Diagnoseereignisse.</string>
     <string name="language">Sprache</string>
-    <string name="language_warning">Die App wird neu gestartet und eine bestehende Verbindung getrennt. Danach muss die PIN erneut eingegeben werden. Teile der Oberfläche und technische Meldungen sind noch nicht übersetzt.</string>
+    <string name="language_warning">Die App wird neu gestartet und eine bestehende Verbindung getrennt. Teile der Oberfläche und technische Meldungen sind noch nicht übersetzt.</string>
     <string name="cancel">Abbrechen</string>
     <string name="close">Schließen</string>
     <string name="apply">Übernehmen</string>
@@ -165,7 +165,7 @@
     <string name="different_drive_question">Anderen Antrieb einrichten?</string>
     <string name="different_drive_warning">Die bisherige Einrichtung bleibt gespeichert, bis die neue Verbindung bestätigt ist.</string>
     <string name="control_pairing_title">Bedieneinheit ↔ Antrieb</string>
-    <string name="control_pairing_help">Nach dem Scan des Bedieneinheit-QR sendet diese App den CU-Key über die bestehende BLE-Verbindung zur Power Unit. Nach dem ACK kann die 32-Sitzung nach ausdrücklicher Bestätigung vorbereitet werden. Die Fahrsteuerung ist nach gestarteter 32-Sitzung verfügbar.</string>
+    <string name="control_pairing_help">Nach dem Scan des Bedieneinheit-QR überträgt die App den CU-Key und baut die 32-Sitzung automatisch auf. Die Fahrsteuerung ist nach gestarteter Sitzung verfügbar.</string>
     <string name="first_power_qr">Zuerst verbinden und den Antriebs-QR scannen</string>
     <string name="repair_control_question">Bedieneinheit neu koppeln?</string>
     <string name="repair_control_warning">Der vorhandene Schlüssel wird nach Bestätigung durch den Antrieb ersetzt. Die bisherige Kopplung kann danach nicht mehr funktionieren, auch wenn die neue Einrichtung scheitert. Der Bedieneinheit-QR kann erneut benötigt werden.</string>
@@ -204,7 +204,7 @@
     <string name="phone">Telefon</string>
     <string name="mobile">Mobil</string>
     <string name="email">E-Mail</string>
-    <string name="personal_local">Nur lokal und PIN-geschützt gespeichert.</string>
+    <string name="personal_local">Nur lokal und verschlüsselt gespeichert; derzeit ohne PIN-Schutz.</string>
     <string name="save">Speichern</string>
     <string name="personal_save_error">Persönliche Daten konnten nicht gespeichert werden</string>
     <string name="personal_process_error">Persönliche Daten konnten nicht verarbeitet werden</string>

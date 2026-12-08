@@ -5,6 +5,7 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager
@@ -43,7 +44,6 @@ import com.journeyapps.barcodescanner.ScanOptions
 import com.torres.smoovcontroller.ble.SmoovBleController
 import com.torres.smoovcontroller.ble.SmoovDriveSettings
 import com.torres.smoovcontroller.ble.SmoovBleController.ConnectionState
-import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
@@ -67,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     private var qrTarget: QrTarget? = null
     private var setupStep: SetupStep? = null
+    private var freshSetup = false
+    private var automaticQrPending = false
     private val diagnosticEvents = java.util.ArrayDeque<String>()
     private val speedHoldHandler = Handler(Looper.getMainLooper())
     private var speedHoldButton: Button? = null
@@ -83,7 +85,6 @@ class MainActivity : AppCompatActivity() {
     private var lastDisplayedSpeed: Int? = null
     private var speedInMph = false
     private var openingDeviceSetting: SmoovBleController.DeviceSetting? = null
-    private val pinExecutor = Executors.newSingleThreadExecutor()
     private var pinUnlocked = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
     private val setupTimeout = Runnable {
@@ -135,6 +136,9 @@ class MainActivity : AppCompatActivity() {
     private var reconnectAddress: String? = null
     private var reconnectAttempts = 0
     private var reconnectPending = false
+    private var recoveryAttempted = false
+    private var restoreControlKey = false
+    private var restoreControlKeyStarted = false
     private var foreground = false
     private var discoveryTarget: DiscoveryTarget? = null
     private var activeScan: ScanCallback? = null
@@ -150,7 +154,7 @@ class MainActivity : AppCompatActivity() {
             if (address == null) {
                 autoConnectRequested = false
                 findViewById<TextView>(R.id.tvWorkflow).setText(R.string.reconnect_no_address)
-            } else if (!controller.connect(address)) scheduleReconnect() else startConnectionWatchdog()
+            } else if (!connectPower(address)) scheduleReconnect() else startConnectionWatchdog()
         }
     }
     private val connectionWatchdog = Runnable {
@@ -169,6 +173,9 @@ class MainActivity : AppCompatActivity() {
             reconnectHandler.postDelayed(connectionWatchdog, 20_000)
         }
     }
+
+    private fun connectPower(address: String): Boolean =
+        if (freshSetup) controller.connectPowerUnitForSetup(address) else controller.connect(address)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -209,18 +216,12 @@ class MainActivity : AppCompatActivity() {
             findViewById<View>(R.id.cockpit).visibility = View.VISIBLE
         }
         findViewById<Button>(R.id.btnSetupWizard).setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.wizard_restart)
-                .setMessage(R.string.wizard_restart_warning)
-                .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.setup) { _, _ ->
-                    autoConnectRequested = false
-                    autoControlRequested = false
-                    reconnectHandler.removeCallbacks(reconnect)
-                    reconnectHandler.removeCallbacks(connectionWatchdog)
-                    controller.disconnect()
-                    startSetupWizard()
-                }.show()
+            autoConnectRequested = false
+            autoControlRequested = false
+            reconnectHandler.removeCallbacks(reconnect)
+            reconnectHandler.removeCallbacks(connectionWatchdog)
+            controller.disconnect()
+            startSetupWizard()
         }
         findViewById<Button>(R.id.wizardCancel).setOnClickListener { closeSetupWizard() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -371,15 +372,19 @@ class MainActivity : AppCompatActivity() {
                             return@registerForActivityResult
                         }
                         try {
-                            controller.setQrCode(scannedCode.trim())
                             if (setupStep == SetupStep.POWER_QR) setupStep = SetupStep.WAIT_AES
+                            controller.setQrCode(scannedCode.trim())
                             updateSetupWizard()
                             btnScanPowerUnitQr.setText(R.string.power_qr_captured)
                         } catch (e: IllegalArgumentException) {
+                            if (setupStep == SetupStep.WAIT_AES) setupStep = SetupStep.POWER_QR
+                            renderSetupWizard()
                             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.power_qr_invalid)
                             addDiagnostic("PU-QR abgelehnt: Format ungültig; QR-Inhalt verborgen")
                             Toast.makeText(this, R.string.power_qr_invalid_short, Toast.LENGTH_LONG).show()
                         } catch (e: IllegalStateException) {
+                            if (setupStep == SetupStep.WAIT_AES) setupStep = SetupStep.POWER_QR
+                            renderSetupWizard()
                             addDiagnostic("PU-QR konnte nicht gesetzt werden; Verbindung trennen und neu starten")
                             Toast.makeText(this, R.string.restart_connection, Toast.LENGTH_LONG).show()
                         }
@@ -390,9 +395,11 @@ class MainActivity : AppCompatActivity() {
                             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.control_qr_not_ready)
                             return@registerForActivityResult
                         }
+                        if (setupStep == SetupStep.CONTROL_QR) setupStep = SetupStep.WAIT_KEY
                         val queued = controller.pairControlUnitQrCode(scannedCode.trim())
-                        if (queued && setupStep == SetupStep.CONTROL_QR) setupStep = SetupStep.WAIT_KEY
+                        if (!queued && setupStep == SetupStep.WAIT_KEY) setupStep = SetupStep.CONTROL_QR
                         updateSetupWizard()
+                        renderSetupWizard()
                         addDiagnostic(if (queued) {
                             "CU-QR verarbeitet; Key-Transfer angefordert (QR-Inhalt verborgen)"
                         } else {
@@ -447,16 +454,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 val connect = {
                     remoteEnabled = false
+                    recoveryAttempted = false
+                    restoreControlKey = false
+                    restoreControlKeyStarted = false
                     autoConnectRequested = true
                     autoControlRequested = true
                     reconnectAttempts = 0
                     reconnectAddress = address
                     tvBattery.setText(R.string.battery_not_measured)
                     tvStatus.setText(R.string.connecting_power)
-                    if (!controller.connect(address)) scheduleReconnect()
+                    if (!connectPower(address)) scheduleReconnect()
                     else startConnectionWatchdog()
                 }
-                if (savedAddress != null && !savedAddress.equals(address, ignoreCase = true)) {
+                if (setupStep == null && savedAddress != null && !savedAddress.equals(address, ignoreCase = true)) {
                     AlertDialog.Builder(this)
                         .setTitle(R.string.different_drive_question)
                         .setMessage(R.string.different_drive_warning)
@@ -493,7 +503,7 @@ class MainActivity : AppCompatActivity() {
                     cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
                 }
             }
-            if (controller.hasControlUnitKey()) {
+            if (setupStep == null && controller.hasControlUnitKey()) {
                 AlertDialog.Builder(this)
                     .setTitle(R.string.repair_control_question)
                     .setMessage(R.string.repair_control_warning)
@@ -664,120 +674,8 @@ class MainActivity : AppCompatActivity() {
         }
         addDiagnostic("App gestartet; Steuerung über BLE/GATT")
         updateDriveControls()
-        showPinDialog()
-    }
-
-    private fun showPinDialog() {
-        val store = controller.keyStore
-        val configured = try {
-            store.isPinConfigured
-        } catch (e: IllegalStateException) {
-            AlertDialog.Builder(this)
-                .setTitle(R.string.secure_storage_unavailable)
-                .setMessage(R.string.secure_storage_restart)
-                .setPositiveButton(R.string.close_app) { _, _ -> finish() }
-                .setCancelable(false)
-                .show()
-            return
-        }
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-            setHint(R.string.pin_four_digits)
-        }
-        val confirm = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-            filters = arrayOf(android.text.InputFilter.LengthFilter(4))
-            setHint(R.string.pin_repeat)
-        }
-        val fields = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 0, 32, 0)
-            addView(input)
-            if (!configured) addView(confirm)
-        }
-        val builder = AlertDialog.Builder(this)
-            .setTitle(if (configured) R.string.pin_enter else R.string.pin_setup)
-            .setMessage(if (configured) R.string.pin_unlock_prompt else R.string.pin_setup_prompt)
-            .setView(fields)
-            .setPositiveButton(if (configured) R.string.unlock else R.string.setup, null)
-            .setCancelable(false)
-        if (configured) builder.setNeutralButton(R.string.forgot_pin, null)
-        val dialog = builder.create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val pin = input.text.toString().toCharArray()
-                if (pin.size != 4 || pin.any { it !in '0'..'9' }) {
-                    pin.fill('\u0000')
-                    input.error = getString(R.string.pin_invalid)
-                    return@setOnClickListener
-                }
-                if (!configured && !pin.contentEquals(confirm.text.toString().toCharArray())) {
-                    pin.fill('\u0000')
-                    confirm.error = getString(R.string.pin_mismatch)
-                    return@setOnClickListener
-                }
-                val button = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-                button.isEnabled = false
-                if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = false
-                pinExecutor.execute {
-                    try {
-                        val unlocked = if (configured) store.unlockPin(pin) else {
-                            store.configurePin(pin)
-                            true
-                        }
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                button.isEnabled = true
-                                if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                                if (unlocked) {
-                                    pinUnlocked = true
-                                    dialog.dismiss()
-                                    onPinUnlocked()
-                                } else {
-                                    input.text.clear()
-                                    input.error = getString(R.string.pin_wrong)
-                                }
-                            } else if (unlocked) {
-                                store.lock()
-                            }
-                        }
-                    } catch (e: IllegalStateException) {
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                button.isEnabled = true
-                                if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled = true
-                                input.error = e.message ?: getString(R.string.secure_storage_unavailable)
-                            }
-                        }
-                    } finally {
-                        pin.fill('\u0000')
-                    }
-                }
-            }
-            if (configured) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-                AlertDialog.Builder(this)
-                    .setTitle(R.string.delete_setup_question)
-                    .setMessage(R.string.delete_setup_warning)
-                    .setNegativeButton(R.string.cancel, null)
-                    .setPositiveButton(R.string.delete) { _, _ ->
-                        try {
-                            autoConnectRequested = false
-                            autoControlRequested = false
-                            reconnectHandler.removeCallbacks(reconnect)
-                            reconnectHandler.removeCallbacks(connectionWatchdog)
-                            controller.disconnect()
-                            store.reset()
-                            pinUnlocked = false
-                            dialog.dismiss()
-                            showPinDialog()
-                        } catch (e: IllegalStateException) {
-                            Toast.makeText(this, R.string.delete_setup_error, Toast.LENGTH_LONG).show()
-                        }
-                    }.show()
-            }
-        }
-        dialog.show()
+        pinUnlocked = true
+        onPinUnlocked()
     }
 
     private fun onPinUnlocked() {
@@ -837,8 +735,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun startAutomaticControlIfReady() {
         if (!foreground || !pinUnlocked || !autoControlRequested || discoveryTarget != null ||
-            discoverySelectionPending ||
-            !controller.canSwitchToControlEndpoint()) return
+            discoverySelectionPending) return
+        if (restoreControlKey) {
+            if (!controller.isAesCommunicationReady || restoreControlKeyStarted) return
+            restoreControlKeyStarted = true
+            if (!controller.restoreStoredControlUnitKey()) stopFailedRecovery()
+            return
+        }
+        if (!controller.canSwitchToControlEndpoint()) return
         if (!controller.hasControlEndpointAddress()) {
             if (discoveryTarget == null && !automaticControlSearchAttempted) {
                 automaticControlSearchAttempted = true
@@ -849,6 +753,19 @@ class MainActivity : AppCompatActivity() {
         if (!controller.startControlEndpointSession()) {
             Toast.makeText(this, R.string.control_session_failed, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun stopFailedRecovery() {
+        restoreControlKey = false
+        restoreControlKeyStarted = false
+        autoConnectRequested = false
+        autoControlRequested = false
+        reconnectHandler.removeCallbacks(reconnect)
+        reconnectHandler.removeCallbacks(connectionWatchdog)
+        reconnectPending = false
+        findViewById<TextView>(R.id.tvWorkflow).setText(R.string.reconnect_failed)
+        findViewById<TextView>(R.id.tvCockpitStatus).setText(R.string.reconnect_failed)
+        Toast.makeText(this, R.string.reconnect_failed, Toast.LENGTH_LONG).show()
     }
 
     private val callback = object : SmoovBleController.StatusCallback {
@@ -873,6 +790,7 @@ class MainActivity : AppCompatActivity() {
                 if (state == ConnectionState.DISCONNECTED && autoConnectRequested) scheduleReconnect()
                 if (controller.isControlUnitReadyForCommands()) {
                     reconnectAttempts = 0
+                    recoveryAttempted = false
                     reconnectHandler.removeCallbacks(connectionWatchdog)
                 }
                 startAutomaticControlIfReady()
@@ -943,6 +861,38 @@ class MainActivity : AppCompatActivity() {
                 remoteEnabled = ready && controller.isControlUnitReadyForCommands()
                 updateDriveControls()
                 updateSetupWizard()
+            }
+        }
+
+        override fun onControlProbeResponseTimeout() {
+            runOnUiThread {
+                if (!autoControlRequested || !storedSetupReady || freshSetup) return@runOnUiThread
+                if (recoveryAttempted) {
+                    stopFailedRecovery()
+                    return@runOnUiThread
+                }
+                recoveryAttempted = true
+                restoreControlKey = true
+                restoreControlKeyStarted = false
+                reconnectHandler.removeCallbacks(connectionWatchdog)
+                hadPowerConnection = false
+                hadControlConnection = false
+                controller.disconnect()
+                scheduleReconnect()
+            }
+        }
+
+        override fun onStoredControlKeyRestored(success: Boolean) {
+            runOnUiThread {
+                if (!restoreControlKey) return@runOnUiThread
+                if (!success) {
+                    stopFailedRecovery()
+                    return@runOnUiThread
+                }
+                restoreControlKey = false
+                restoreControlKeyStarted = false
+                startAutomaticControlIfReady()
+                startConnectionWatchdog()
             }
         }
 
@@ -1418,7 +1368,14 @@ class MainActivity : AppCompatActivity() {
                     if (activeScan === this) {
                         try {
                             val name = result.scanRecord?.deviceName ?: result.device.name ?: return@runOnUiThread
-                            if (matchesDiscoveryName(target, name)) foundDevices[result.device.address] = name
+                            if (matchesDiscoveryName(target, name)) {
+                                val wasEmpty = foundDevices.isEmpty()
+                                foundDevices[result.device.address] = name
+                                if (wasEmpty) {
+                                    reconnectHandler.removeCallbacks(finishDiscovery)
+                                    reconnectHandler.postDelayed(finishDiscovery, 1_500)
+                                }
+                            }
                         } catch (e: SecurityException) {
                             stopDiscoveryScan()
                             discoveryTarget = null
@@ -1445,7 +1402,8 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvWorkflow).setText(
             if (target == DiscoveryTarget.POWER_UNIT) R.string.searching_power else R.string.searching_control)
         try {
-            scanner.startScan(scan)
+            scanner.startScan(null, ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scan)
             reconnectHandler.postDelayed(finishDiscovery, 8_000)
         } catch (e: SecurityException) {
             activeScan = null
@@ -1507,16 +1465,15 @@ class MainActivity : AppCompatActivity() {
                 if (autoControlRequested && !controller.isControlUnitReadyForCommands()) startConnectionWatchdog()
             }
         }
-        val builder = AlertDialog.Builder(this).setTitle(getString(R.string.select_device, label))
         if (addresses.size == 1) {
-            builder.setMessage(getString(R.string.connect_found_device, label))
-                .setPositiveButton(R.string.connect) { _, _ -> choose(addresses[0]) }
-        } else {
-            val labels = addresses.mapIndexed { index, address ->
-                "$label ${index + 1} (…${address.takeLast(5)})"
-            }.toTypedArray()
-            builder.setItems(labels) { _, which -> choose(addresses[which]) }
+            choose(addresses[0])
+            return
         }
+        val labels = addresses.mapIndexed { index, address ->
+            "$label ${index + 1} (…${address.takeLast(5)})"
+        }.toTypedArray()
+        val builder = AlertDialog.Builder(this).setTitle(getString(R.string.select_device, label))
+            .setItems(labels) { _, which -> choose(addresses[which]) }
         builder.setCancelable(false).setNegativeButton(R.string.cancel) { _, _ ->
             discoverySelectionPending = false
             if (target == DiscoveryTarget.CONTROL_UNIT) autoControlRequested = false
@@ -1532,6 +1489,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startSetupWizard() {
+        freshSetup = true
+        recoveryAttempted = false
+        restoreControlKey = false
+        restoreControlKeyStarted = false
         showSetupWizard(SetupStep.SEARCH_POWER)
         requestDiscovery(DiscoveryTarget.POWER_UNIT)
     }
@@ -1554,6 +1515,8 @@ class MainActivity : AppCompatActivity() {
             reconnectPending = false
         }
         setupStep = null
+        freshSetup = false
+        automaticQrPending = false
         stopDiscoveryScan()
         discoveryTarget = null
         discoverySelectionPending = false
@@ -1571,7 +1534,27 @@ class MainActivity : AppCompatActivity() {
                 controller.canSwitchToControlEndpoint() -> if (controller.hasControlEndpointAddress()) SetupStep.WAIT_CONTROL else SetupStep.SEARCH_CONTROL
             else -> step
         }
-        if (step != setupStep) renderSetupWizard()
+        if (step != setupStep) {
+            if (setupStep == SetupStep.COMPLETE) {
+                closeSetupWizard()
+                return
+            }
+            automaticQrPending = setupStep == SetupStep.POWER_QR || setupStep == SetupStep.CONTROL_QR
+            renderSetupWizard()
+            startPendingSetupQr()
+        }
+    }
+
+    private fun startPendingSetupQr() {
+        if (!foreground || !automaticQrPending || qrTarget != null) return
+        automaticQrPending = false
+        updatePowerUnitQrControls()
+        updatePairingControls()
+        when (setupStep) {
+            SetupStep.POWER_QR -> btnScanPowerUnitQr.performClick()
+            SetupStep.CONTROL_QR -> btnPairControlUnit.performClick()
+            else -> Unit
+        }
     }
 
     private fun renderSetupWizard() {
@@ -1776,6 +1759,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         foreground = true
         if (setupStep != null) renderSetupWizard()
+        startPendingSetupQr()
         if (::controller.isInitialized && controller.isAesCommunicationReady) {
             batteryHandler.removeCallbacks(batteryPoll)
             batteryHandler.postDelayed(batteryPoll, 60_000)
@@ -1899,6 +1883,5 @@ class MainActivity : AppCompatActivity() {
         stopDiscoveryScan()
         controller.disconnect()
         controller.keyStore.lock()
-        pinExecutor.shutdown()
     }
 }
