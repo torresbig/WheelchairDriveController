@@ -1408,6 +1408,32 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
+    public void profileStorageFailureIsReportedWithoutLosingTheLiveReading() throws Exception {
+        SmoovKeyStore store = mock(SmoovKeyStore.class);
+        when(store.isPinConfigured()).thenReturn(true);
+        doThrow(new IllegalStateException("storage failure")).when(store)
+                .saveDriveProfile(eq("device-a"), eq(3), any());
+        set("keyStore", store);
+        set("puAddress", "device-a");
+        List<String> errors = new ArrayList<>();
+        List<Integer> reads = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onError(String message) { errors.add(message); }
+            @Override
+            public void onDriveSettingsRead(int profile, SmoovDriveSettings settings) { reads.add(profile); }
+        });
+        byte[] settings = {40, 4, 87, 38, 22, 45, 16, 0, 50, 0, 85};
+        assertTrue(controller.readDriveSettings());
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x52, settings);
+        dispatchDriveSetting((int) get("driveSettingsReadTid"), 0x62, new byte[]{3});
+        idleMain();
+        assertEquals(Arrays.asList(3), reads);
+        assertTrue(errors.stream().anyMatch(message -> message.contains("nicht verschlüsselt gespeichert")));
+    }
+
+    @Test
     public void profileSwitchRefusesDifferentMaximumSpeedAndInvalidatesSnapshotOnFailure() throws Exception {
         SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
         startSessionAtMode(session, SmoovProtocol.CONTROL_UNIT_MODE_STANDBY & 0xFF);

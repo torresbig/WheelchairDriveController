@@ -694,7 +694,147 @@ public class MainActivityDiagnosticsTest {
         Field target = MainActivity.class.getDeclaredField("discoveryTarget");
         target.setAccessible(true);
         assertEquals("POWER_UNIT", target.get(activity).toString());
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.setupWizard).getVisibility());
         verify(controller, never()).connect(org.mockito.ArgumentMatchers.anyString());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void setupOffersControlQrOnlyAfterConfirmedPowerConnection() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        Object wait = java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_AES")).findFirst().get();
+        step.set(activity, wait);
+        Method update = MainActivity.class.getDeclaredMethod("updateSetupWizard");
+        update.setAccessible(true);
+        update.invoke(activity);
+        assertEquals("WAIT_AES", step.get(activity).toString());
+        verify(controller, never()).pairControlUnitQrCode(anyString());
+
+        when(controller.canScanControlUnitQrCode()).thenReturn(true);
+        update.invoke(activity);
+        assertEquals("CONTROL_QR", step.get(activity).toString());
+        assertEquals(activity.getString(R.string.scan_control_qr),
+                ((Button) activity.findViewById(R.id.wizardAction)).getText().toString());
+        update.invoke(activity);
+        verify(controller, never()).pairControlUnitQrCode(anyString());
+
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void setupCancellationStopsAutomaticConnectionAndAllowsRestart() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        controllerField.set(activity, controller);
+        for (String name : new String[] {"pinUnlocked", "autoConnectRequested", "autoControlRequested"}) {
+            Field flag = MainActivity.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(activity, true);
+        }
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, false);
+        Method start = MainActivity.class.getDeclaredMethod("startSetupWizard");
+        start.setAccessible(true);
+        start.invoke(activity);
+        activity.findViewById(R.id.wizardCancel).performClick();
+        assertEquals(View.GONE, activity.findViewById(R.id.setupWizard).getVisibility());
+        Field automatic = MainActivity.class.getDeclaredField("autoConnectRequested");
+        automatic.setAccessible(true);
+        assertTrue(!automatic.getBoolean(activity));
+        start.invoke(activity);
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.setupWizard).getVisibility());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void setupSocTimeoutOffersRetryInsteadOfControlQr() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        Object wait = java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_AES")).findFirst().get();
+        step.set(activity, wait);
+        Field callbackField = MainActivity.class.getDeclaredField("callback");
+        callbackField.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callbackField.get(activity)).onSocReadFailed("Zeitlimit");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("SEARCH_POWER", step.get(activity).toString());
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.wizardAction).getVisibility());
+        assertTrue(((TextView) activity.findViewById(R.id.wizardMessage)).getText().toString().contains("Zeitlimit"));
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void setupCompletesOnlyWhenControlSessionIsReady() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        Object wait = java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_KEY")).findFirst().get();
+        step.set(activity, wait);
+        Method update = MainActivity.class.getDeclaredMethod("updateSetupWizard");
+        update.setAccessible(true);
+        when(controller.canSwitchToControlEndpoint()).thenReturn(true);
+        update.invoke(activity);
+        assertEquals("SEARCH_CONTROL", step.get(activity).toString());
+        update.invoke(activity);
+        assertEquals("SEARCH_CONTROL", step.get(activity).toString());
+        when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+        update.invoke(activity);
+        assertEquals("COMPLETE", step.get(activity).toString());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void existingCompleteSetupReconnectsWithoutWizard() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        SmoovKeyStore store = mock(SmoovKeyStore.class);
+        when(controller.getKeyStore()).thenReturn(store);
+        when(store.loadDeviceAddress()).thenReturn("02:00:00:00:00:01");
+        when(store.loadKey(anyString())).thenReturn(new byte[16]);
+        when(store.loadControlAddress(anyString())).thenReturn("02:00:00:00:00:02");
+        controllerField.set(activity, controller);
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, false);
+        Method unlock = MainActivity.class.getDeclaredMethod("onPinUnlocked");
+        unlock.setAccessible(true);
+        unlock.invoke(activity);
+        assertEquals(View.GONE, activity.findViewById(R.id.setupWizard).getVisibility());
+        Field auto = MainActivity.class.getDeclaredField("autoConnectRequested");
+        auto.setAccessible(true);
+        assertTrue(auto.getBoolean(activity));
         controllerField.set(activity, original);
         lifecycle.destroy();
     }

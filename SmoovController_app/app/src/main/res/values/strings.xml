@@ -1,5 +1,25 @@
 <resources>
     <string name="app_name">SmoovController</string>
+    <string name="wizard_title">SMOOV einrichten</string>
+    <string name="wizard_restart">SMOOV neu einrichten</string>
+    <string name="wizard_restart_warning">Eine neue Einrichtung kann die bisherige Kopplung ändern, auch wenn sie nicht abgeschlossen wird. Die gespeicherte Geräteauswahl wird erst nach erfolgreicher neuer Verbindung ersetzt. Fortfahren?</string>
+    <string name="wizard_search_power">1 / 4 · Antrieb suchen</string>
+    <string name="wizard_search_power_help">Schalte den SMOOV ein. Suche den Antrieb und bestätige das gefundene Gerät.</string>
+    <string name="wizard_wait_power">Antrieb wird verbunden. Bitte warten …</string>
+    <string name="wizard_power_qr">2 / 4 · Antriebs-QR</string>
+    <string name="wizard_power_qr_help">Scanne den QR-Code des Antriebs. Anschließend wird die Verbindung bestätigt.</string>
+    <string name="wizard_wait_aes">Antriebsverbindung wird bestätigt. Bitte warten …</string>
+    <string name="wizard_control_qr">3 / 4 · Bedieneinheit-QR</string>
+    <string name="wizard_control_qr_help">Der Antrieb ist bestätigt. Scanne jetzt den QR-Code der Bedieneinheit.</string>
+    <string name="wizard_wait_key">Bedieneinheit wird gekoppelt. Bitte warten …</string>
+    <string name="wizard_search_control">4 / 4 · Bedieneinheit suchen</string>
+    <string name="wizard_search_control_help">Suche die Bedieneinheit und bestätige das gefundene Gerät.</string>
+    <string name="wizard_wait_control">Verbindung zur Bedieneinheit wird geprüft. Bitte warten …</string>
+    <string name="wizard_complete">Einrichtung abgeschlossen</string>
+    <string name="wizard_complete_help">Die Bedieneinheit ist verbunden und die Steuerung bereit.</string>
+    <string name="wizard_continue">Zur Steuerung</string>
+    <string name="wizard_retry">Erneut versuchen</string>
+    <string name="wizard_timeout">Die Verbindung wurde nicht rechtzeitig bestätigt. Bitte erneut versuchen.</string>
     <string name="light_unavailable">Licht: --</string>
     <string name="menu">Menü</string>
     <string name="open_settings">Einstellungen und Verbindung öffnen</string>

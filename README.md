@@ -6,19 +6,19 @@ The repository contains the Android Studio project under `SmoovController_app/`.
 Local captures, device-specific analysis helpers, private notes, generated files,
 and third-party reference material are intentionally excluded.
 
-After PIN setup, the app searches for nearby SMOOV power units when no device
-is saved. Confirm the device, connect and scan its QR code. After the control
-unit key is accepted, the app searches for the control endpoint; confirm or
-select it. Both addresses are saved with the PIN-protected setup after the
-control endpoint probe succeeds. Selecting a different power unit requires
-confirmation; the previously selected setup remains saved until the new probe
-succeeds. Bluetooth
+After PIN setup, a guided setup searches for nearby SMOOV power units when no
+complete device setup is saved. Confirm or select the drive, scan its QR code,
+then scan the control unit QR code after the drive connection is confirmed.
+Once the control unit key is accepted, confirm or select the control endpoint.
+Both addresses are saved with the PIN-protected setup after the control endpoint
+probe succeeds. Setup can be cancelled and started again from the settings;
+the device selection is replaced only after a successful new probe, but a new
+pairing can affect the previous pairing even if setup is not completed. Bluetooth
 permissions are required, and Android 6–11 also requires location permission
 for BLE scanning. Search can be repeated from the connection menu.
 
 The settings include the light, charging LEDs, buzzer, mounting side and
-standby/shutdown times. Device changes are read back; they have not been tested
-on the device. Queued profile, buzzer, mounting-side and timer writes are
+standby/shutdown times. Device changes are read back. Queued profile, buzzer, mounting-side and timer writes are
 discarded before GATT start after a timeout, loss of the confirmed session or
 any observed mode change. Queued LED writes are discarded after a timeout or
 connection loss without requiring standby.
@@ -47,8 +47,8 @@ unavailable. The saved parameters may overwrite subsequent changes made by
 another app, so the switch requires confirmation. After a write, the app verifies
 the profile and all parameters; on failure the device state may need checking.
 
-The new cockpit, setup, language and settings have not been tested on the device.
-Test only with the drive secured off the wheelchair and accessible
+The user confirmed that the existing app works. The new guided setup has not
+yet been tested on the device. Test only with the drive secured off the wheelchair and accessible
 physical shutdown paths. The short stop is not an emergency stop.
 
 ## Build and test

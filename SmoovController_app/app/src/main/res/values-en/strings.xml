@@ -1,5 +1,25 @@
 <resources>
     <string name="app_name">SmoovController</string>
+    <string name="wizard_title">Set up SMOOV</string>
+    <string name="wizard_restart">Set up SMOOV again</string>
+    <string name="wizard_restart_warning">Setting up again may change the previous pairing, even if setup is not completed. The saved device selection is replaced only after the new connection succeeds. Continue?</string>
+    <string name="wizard_search_power">1 / 4 · Find drive</string>
+    <string name="wizard_search_power_help">Turn on the SMOOV. Search for the drive and confirm the device found.</string>
+    <string name="wizard_wait_power">Connecting to the drive. Please wait …</string>
+    <string name="wizard_power_qr">2 / 4 · Drive QR</string>
+    <string name="wizard_power_qr_help">Scan the drive QR code. The connection will then be verified.</string>
+    <string name="wizard_wait_aes">Verifying the drive connection. Please wait …</string>
+    <string name="wizard_control_qr">3 / 4 · Control unit QR</string>
+    <string name="wizard_control_qr_help">The drive is verified. Now scan the control unit QR code.</string>
+    <string name="wizard_wait_key">Pairing the control unit. Please wait …</string>
+    <string name="wizard_search_control">4 / 4 · Find control unit</string>
+    <string name="wizard_search_control_help">Search for the control unit and confirm the device found.</string>
+    <string name="wizard_wait_control">Checking the control unit connection. Please wait …</string>
+    <string name="wizard_complete">Setup complete</string>
+    <string name="wizard_complete_help">The control unit is connected and ready to use.</string>
+    <string name="wizard_continue">Go to controls</string>
+    <string name="wizard_retry">Try again</string>
+    <string name="wizard_timeout">The connection was not confirmed in time. Please try again.</string>
     <string name="light_unavailable">Light: --</string>
     <string name="menu">Menu</string>
     <string name="open_settings">Open settings and connection</string>
