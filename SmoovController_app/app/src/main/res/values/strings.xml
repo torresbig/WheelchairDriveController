@@ -14,6 +14,8 @@
     <string name="wizard_wait_key">Bedieneinheit wird gekoppelt. Bitte warten …</string>
     <string name="wizard_search_control">4 / 4 · Bedieneinheit suchen</string>
     <string name="wizard_search_control_help">Die App sucht automatisch nach der Bedieneinheit.</string>
+    <string name="connect_discovered_device">Mit diesem Gerät verbinden?</string>
+    <string name="select_discovered_device">Welches Gerät verbinden?</string>
     <string name="wizard_wait_control">Verbindung zur Bedieneinheit wird geprüft. Bitte warten …</string>
     <string name="wizard_complete">Einrichtung abgeschlossen</string>
     <string name="wizard_complete_help">Die Bedieneinheit ist verbunden und die Steuerung bereit.</string>

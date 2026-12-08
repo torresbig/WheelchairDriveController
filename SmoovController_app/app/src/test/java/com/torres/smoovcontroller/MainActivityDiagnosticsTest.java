@@ -601,7 +601,7 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
-    public void discoveryAutomaticallySelectsOneAndOffersSelectionForSeveral() throws Exception {
+    public void powerDiscoveryImmediatelyAsksAndRequiresSelectionWhenAnotherAppears() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
         Field controllerField = MainActivity.class.getDeclaredField("controller");
@@ -614,27 +614,24 @@ public class MainActivityDiagnosticsTest {
         target.setAccessible(true);
         Class<?> targetType = target.getType();
         Object power = targetType.getEnumConstants()[0];
-        Field devices = MainActivity.class.getDeclaredField("foundDevices");
-        devices.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, String> found = (Map<String, String>) devices.get(activity);
-        Method finish = MainActivity.class.getDeclaredMethod("finishDiscovery");
-        finish.setAccessible(true);
+        Method add = MainActivity.class.getDeclaredMethod("addDiscoveredDevice", targetType, String.class, String.class);
+        add.setAccessible(true);
         EditText address = activity.findViewById(R.id.etDeviceMac);
 
         target.set(activity, power);
-        found.put("02:00:00:00:00:01", "smoov_test");
-        finish.invoke(activity);
-        assertEquals("02:00:00:00:00:01", address.getText().toString());
-        address.setText("");
-
-        target.set(activity, power);
-        found.put("02:00:00:00:00:02", "smoov_test2");
-        finish.invoke(activity);
+        add.invoke(activity, power, "02:00:00:00:00:01", "smoov_test");
         AlertDialog several = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertEquals(1, several.getListView().getCount());
+        assertTrue(several.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
+        assertEquals("", address.getText().toString());
+        add.invoke(activity, power, "02:00:00:00:00:01", "smoov_test");
+        assertEquals(1, several.getListView().getCount());
+        add.invoke(activity, power, "02:00:00:00:00:02", "smoov_test2");
         assertEquals(2, several.getListView().getCount());
+        assertTrue(!several.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
         several.getListView().performItemClick(
                 several.getListView().getChildAt(1), 1, several.getListView().getItemIdAtPosition(1));
+        several.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         assertEquals("02:00:00:00:00:02", address.getText().toString());
         controllerField.set(activity, original);
         lifecycle.destroy();
@@ -883,24 +880,27 @@ public class MainActivityDiagnosticsTest {
         target.setAccessible(true);
         Object control = java.util.Arrays.stream(target.getType().getEnumConstants())
                 .filter(value -> value.toString().equals("CONTROL_UNIT")).findFirst().get();
-        Field devices = MainActivity.class.getDeclaredField("foundDevices");
-        devices.setAccessible(true);
-        @SuppressWarnings("unchecked")
-        Map<String, String> found = (Map<String, String>) devices.get(activity);
+        Method add = MainActivity.class.getDeclaredMethod("addDiscoveredDevice", target.getType(), String.class, String.class);
+        add.setAccessible(true);
         Method finish = MainActivity.class.getDeclaredMethod("finishDiscovery");
         finish.setAccessible(true);
         target.set(activity, control);
-        found.clear();
-        found.put("02:00:00:00:00:01", "O10CU_first");
+        add.invoke(activity, control, "02:00:00:00:00:01", "O10CU_first");
+        verify(controller, never()).setControlEndpointAddress(anyString());
         finish.invoke(activity);
         verify(controller).setControlEndpointAddress("02:00:00:00:00:01");
         clearInvocations(controller);
+        Field devices = MainActivity.class.getDeclaredField("foundDevices");
+        devices.setAccessible(true);
+        ((Map<?, ?>) devices.get(activity)).clear();
         target.set(activity, control);
-        found.put("02:00:00:00:00:02", "O10CU_second");
+        add.invoke(activity, control, "02:00:00:00:00:01", "O10CU_first");
+        add.invoke(activity, control, "02:00:00:00:00:02", "O10CU_second");
         finish.invoke(activity);
         verify(controller, never()).setControlEndpointAddress(anyString());
         AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
         assertEquals(2, choices.getListView().getCount());
+        assertTrue(!choices.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
         choices.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
         controllerField.set(activity, original);
         lifecycle.destroy();

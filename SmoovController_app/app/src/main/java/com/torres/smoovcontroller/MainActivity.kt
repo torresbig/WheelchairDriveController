@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -145,6 +146,10 @@ class MainActivity : AppCompatActivity() {
     private var automaticControlSearchAttempted = false
     private var discoverySelectionPending = false
     private val foundDevices = linkedMapOf<String, String>()
+    private var discoveryDialog: AlertDialog? = null
+    private var discoveryLabels: ArrayAdapter<String>? = null
+    private var discoveryStartedAt = 0L
+    private var discoveryResults = 0
     private val finishDiscovery = Runnable { finishDiscovery() }
     private val reconnect = Runnable {
         reconnectPending = false
@@ -776,6 +781,10 @@ class MainActivity : AppCompatActivity() {
                 if (!powerConnected && discoveryTarget == DiscoveryTarget.CONTROL_UNIT) {
                     stopDiscoveryScan()
                     discoveryTarget = null
+                    discoveryDialog?.dismiss()
+                    discoveryDialog = null
+                    discoveryLabels = null
+                    discoverySelectionPending = false
                 }
                 if (autoConnectRequested && ((hadPowerConnection && !powerConnected) ||
                     (hadControlConnection && !controlConnected && autoControlRequested))) {
@@ -866,6 +875,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onControlProbeResponseTimeout() {
             runOnUiThread {
+                setupDiagnostic("32-Probe: keine Anwendungsantwort; Einrichtung=$freshSetup, Wiederholung=$recoveryAttempted")
                 if (!autoControlRequested || !storedSetupReady || freshSetup) return@runOnUiThread
                 if (recoveryAttempted) {
                     stopFailedRecovery()
@@ -1361,20 +1371,19 @@ class MainActivity : AppCompatActivity() {
             showSetupSearchError(getString(R.string.bluetooth_unavailable))
             return
         }
-        foundDevices.clear()
+        if (!discoverySelectionPending) foundDevices.clear()
+        discoveryStartedAt = SystemClock.elapsedRealtime()
+        discoveryResults = 0
+        setupDiagnostic("Suche gestartet: ${target.name}")
         val scan = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
                 runOnUiThread {
                     if (activeScan === this) {
                         try {
+                            discoveryResults++
                             val name = result.scanRecord?.deviceName ?: result.device.name ?: return@runOnUiThread
                             if (matchesDiscoveryName(target, name)) {
-                                val wasEmpty = foundDevices.isEmpty()
-                                foundDevices[result.device.address] = name
-                                if (wasEmpty) {
-                                    reconnectHandler.removeCallbacks(finishDiscovery)
-                                    reconnectHandler.postDelayed(finishDiscovery, 1_500)
-                                }
+                                addDiscoveredDevice(target, result.device.address, name)
                             }
                         } catch (e: SecurityException) {
                             stopDiscoveryScan()
@@ -1389,6 +1398,7 @@ class MainActivity : AppCompatActivity() {
             override fun onScanFailed(errorCode: Int) {
                 runOnUiThread {
                     if (activeScan === this) {
+                        setupDiagnostic("Suche fehlgeschlagen: ${target.name}, Code $errorCode")
                         stopDiscoveryScan()
                         discoveryTarget = null
                         findViewById<TextView>(R.id.tvWorkflow).text = getString(R.string.bluetooth_scan_error, errorCode)
@@ -1406,11 +1416,13 @@ class MainActivity : AppCompatActivity() {
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scan)
             reconnectHandler.postDelayed(finishDiscovery, 8_000)
         } catch (e: SecurityException) {
+            setupDiagnostic("Suche konnte nicht gestartet werden: Bluetooth-Berechtigung fehlt")
             activeScan = null
             discoveryTarget = null
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_search)
             showSetupSearchError(getString(R.string.bluetooth_permission_search))
         } catch (e: IllegalStateException) {
+            setupDiagnostic("Suche konnte nicht gestartet werden: Bluetooth nicht verfügbar")
             activeScan = null
             discoveryTarget = null
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_scan_unavailable)
@@ -1434,52 +1446,95 @@ class MainActivity : AppCompatActivity() {
     private fun finishDiscovery() {
         val target = discoveryTarget ?: return
         stopDiscoveryScan()
-        discoveryTarget = null
-        val addresses = foundDevices.keys.toList()
-        if (addresses.isEmpty()) {
+        setupDiagnostic("Suche beendet: ${target.name}, ${SystemClock.elapsedRealtime() - discoveryStartedAt} ms, " +
+            "$discoveryResults Meldungen, ${foundDevices.size} passende Geräte")
+        if (foundDevices.isEmpty()) {
+            discoveryTarget = null
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.no_device_found)
             if (setupStep != null) {
                 renderSetupWizard()
                 findViewById<TextView>(R.id.wizardMessage).setText(R.string.no_device_found)
             }
+        } else if (target == DiscoveryTarget.CONTROL_UNIT && foundDevices.size == 1) {
+            chooseDiscoveredDevice(target, 0)
+        }
+    }
+
+    private fun addDiscoveredDevice(target: DiscoveryTarget, address: String, name: String) {
+        if (foundDevices.put(address, name) != null) return
+        setupDiagnostic("Passendes Gerät ${foundDevices.size} gefunden: ${target.name}, " +
+            "${SystemClock.elapsedRealtime() - discoveryStartedAt} ms")
+        if (target == DiscoveryTarget.CONTROL_UNIT && foundDevices.size == 1) {
+            reconnectHandler.removeCallbacks(finishDiscovery)
+            reconnectHandler.postDelayed(finishDiscovery, 1_500)
             return
         }
         val label = getString(if (target == DiscoveryTarget.POWER_UNIT) R.string.power_unit else R.string.control_unit)
-        discoverySelectionPending = true
-        val choose: (String) -> Unit = { address ->
-            discoverySelectionPending = false
-            if (target == DiscoveryTarget.POWER_UNIT) {
-                if (setupStep != null) {
-                    setupStep = SetupStep.WAIT_POWER
-                    renderSetupWizard()
+        val labels = discoveryLabels ?: ArrayAdapter<String>(this, android.R.layout.simple_list_item_single_choice)
+            .also {
+                discoveryLabels = it
+                foundDevices.keys.forEachIndexed { index, found ->
+                    it.add("$label ${index + 1} (…${found.takeLast(5)})")
                 }
-                findViewById<EditText>(R.id.etDeviceMac).setText(address)
-                findViewById<Button>(R.id.btnConnect).performClick()
-            } else if (controller.setControlEndpointAddress(address)) {
-                if (setupStep != null) {
-                    setupStep = SetupStep.WAIT_CONTROL
-                    renderSetupWizard()
-                }
-                storedSetupReady = controller.hasControlUnitKey()
-                startAutomaticControlIfReady()
-                if (autoControlRequested && !controller.isControlUnitReadyForCommands()) startConnectionWatchdog()
             }
-        }
-        if (addresses.size == 1) {
-            choose(addresses[0])
+        val existing = discoveryDialog
+        if (existing != null) {
+            labels.add("$label ${foundDevices.size} (…${address.takeLast(5)})")
+            existing.setTitle(R.string.select_discovered_device)
+            existing.listView.clearChoices()
+            existing.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = false
             return
         }
-        val labels = addresses.mapIndexed { index, address ->
-            "$label ${index + 1} (…${address.takeLast(5)})"
-        }.toTypedArray()
-        val builder = AlertDialog.Builder(this).setTitle(getString(R.string.select_device, label))
-            .setItems(labels) { _, which -> choose(addresses[which]) }
-        builder.setCancelable(false).setNegativeButton(R.string.cancel) { _, _ ->
-            discoverySelectionPending = false
-            if (target == DiscoveryTarget.CONTROL_UNIT) autoControlRequested = false
-            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.search_cancelled)
-            renderSetupWizard()
-        }.show()
+        discoverySelectionPending = true
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (foundDevices.size == 1) R.string.connect_discovered_device else R.string.select_discovered_device)
+            .setSingleChoiceItems(labels, if (foundDevices.size == 1) 0 else -1) { dialog, _ ->
+                (dialog as AlertDialog).getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = true
+            }
+            .setPositiveButton(R.string.connect) { dialog, _ ->
+                chooseDiscoveredDevice(target, (dialog as AlertDialog).listView.checkedItemPosition)
+            }
+            .setCancelable(false)
+            .setNegativeButton(R.string.cancel) { _, _ ->
+                setupDiagnostic("Geräteauswahl abgebrochen: ${target.name}")
+                stopDiscoveryScan()
+                discoveryTarget = null
+                discoverySelectionPending = false
+                discoveryDialog = null
+                discoveryLabels = null
+                if (target == DiscoveryTarget.CONTROL_UNIT) autoControlRequested = false
+                findViewById<TextView>(R.id.tvWorkflow).setText(R.string.search_cancelled)
+                renderSetupWizard()
+            }.create()
+        discoveryDialog = dialog
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled = foundDevices.size == 1
+    }
+
+    private fun chooseDiscoveredDevice(target: DiscoveryTarget, selected: Int) {
+        val selectedAddress = foundDevices.keys.elementAt(selected)
+        setupDiagnostic("Geräteauswahl: ${target.name}, Auswahl ${selected + 1} von ${foundDevices.size}")
+        stopDiscoveryScan()
+        discoveryTarget = null
+        discoverySelectionPending = false
+        discoveryDialog = null
+        discoveryLabels = null
+        if (target == DiscoveryTarget.POWER_UNIT) {
+            if (setupStep != null) {
+                setupStep = SetupStep.WAIT_POWER
+                renderSetupWizard()
+            }
+            findViewById<EditText>(R.id.etDeviceMac).setText(selectedAddress)
+            findViewById<Button>(R.id.btnConnect).performClick()
+        } else if (controller.setControlEndpointAddress(selectedAddress)) {
+            if (setupStep != null) {
+                setupStep = SetupStep.WAIT_CONTROL
+                renderSetupWizard()
+            }
+            storedSetupReady = controller.hasControlUnitKey()
+            startAutomaticControlIfReady()
+            if (autoControlRequested && !controller.isControlUnitReadyForCommands()) startConnectionWatchdog()
+        }
     }
 
     private fun showSetupSearchError(message: String) {
@@ -1520,6 +1575,9 @@ class MainActivity : AppCompatActivity() {
         stopDiscoveryScan()
         discoveryTarget = null
         discoverySelectionPending = false
+        discoveryDialog?.dismiss()
+        discoveryDialog = null
+        discoveryLabels = null
         findViewById<View>(R.id.setupWizard).visibility = View.GONE
         findViewById<View>(R.id.cockpit).visibility = View.VISIBLE
     }
@@ -1535,6 +1593,7 @@ class MainActivity : AppCompatActivity() {
             else -> step
         }
         if (step != setupStep) {
+            setupDiagnostic("Einrichtung: ${step.name} -> ${setupStep?.name}")
             if (setupStep == SetupStep.COMPLETE) {
                 closeSetupWizard()
                 return
@@ -1843,6 +1902,11 @@ class MainActivity : AppCompatActivity() {
             while (diagnosticEvents.size > 100) diagnosticEvents.removeFirst()
             val logView = findViewById<TextView>(R.id.tvDiagnostics)
             logView.text = diagnosticEvents.joinToString("\n")
+        }
+
+        private fun setupDiagnostic(message: String) {
+            Log.i("SmoovSetup", message)
+            addDiagnostic(message)
         }
     }
 
