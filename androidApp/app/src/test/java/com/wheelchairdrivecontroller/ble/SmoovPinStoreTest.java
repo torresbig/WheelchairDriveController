@@ -117,8 +117,55 @@ public class SmoovPinStoreTest {
         assertFalse(restarted.unlock("9999".toCharArray()));
         assertTrue(restarted.unlock("1234".toCharArray()));
         assertEquals(data, restarted.get("_personal_data"));
-        restarted.reset();
+        restarted.put("_device_address", "device");
+        restarted.lock();
+        SmoovKeyStore.removePersonalDataFrom(prefs);
         assertFalse(prefs.contains("_personal_data"));
+        assertTrue(restarted.unlock("1234".toCharArray()));
+        assertEquals("device", restarted.get("_device_address"));
+    }
+
+    @Test
+    public void personalDataRemovalPreservesOtherCurrentValuesAndReportsFailure() {
+        SharedPreferences prefs = RuntimeEnvironment.getApplication()
+                .getSharedPreferences("no-pin-personal-removal", Context.MODE_PRIVATE);
+        prefs.edit().clear().putString("_personal_data", "data")
+                .putString("_device_address", "device").commit();
+        SmoovKeyStore.removePersonalDataFrom(prefs);
+        assertFalse(prefs.contains("_personal_data"));
+        assertEquals("device", prefs.getString("_device_address", null));
+        SharedPreferences broken = org.mockito.Mockito.mock(SharedPreferences.class);
+        SharedPreferences.Editor editor = org.mockito.Mockito.mock(SharedPreferences.Editor.class);
+        org.mockito.Mockito.when(broken.contains("_personal_data")).thenReturn(true);
+        org.mockito.Mockito.when(broken.edit()).thenReturn(editor);
+        org.mockito.Mockito.when(editor.remove("_personal_data")).thenReturn(editor);
+        try {
+            SmoovKeyStore.removePersonalDataFrom(broken);
+            fail("failed removal accepted");
+        } catch (IllegalStateException expected) {
+            assertTrue(expected.getMessage().contains("gelöscht"));
+        }
+    }
+
+    @Test
+    public void removesPersonalDataFromBothStoresWithoutRemovingSetup() {
+        Context context = RuntimeEnvironment.getApplication();
+        SharedPreferences current = context.getSharedPreferences("removal-current", Context.MODE_PRIVATE);
+        SharedPreferences old = context.getSharedPreferences("removal-old", Context.MODE_PRIVATE);
+        current.edit().clear().putString("_personal_data", "current")
+                .putString("_device_address", "current-device").commit();
+        old.edit().clear().commit();
+        SmoovPinStore vault = new SmoovPinStore(old);
+        vault.configure("1234".toCharArray());
+        vault.put("_personal_data", "old");
+        vault.put("_device_address", "old-device");
+        vault.lock();
+        new SmoovKeyStore(context, current, old).removePersonalData();
+        assertFalse(current.contains("_personal_data"));
+        assertFalse(old.contains("_personal_data"));
+        assertEquals("current-device", current.getString("_device_address", null));
+        assertTrue(vault.unlock("1234".toCharArray()));
+        assertEquals("old-device", vault.get("_device_address"));
     }
 
     @Test

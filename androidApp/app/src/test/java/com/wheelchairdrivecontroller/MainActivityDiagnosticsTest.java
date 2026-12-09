@@ -29,7 +29,6 @@ import android.widget.Spinner;
 import androidx.appcompat.app.AlertDialog;
 
 import org.junit.Test;
-import org.mockito.ArgumentCaptor;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
@@ -304,6 +303,227 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
+    public void cockpitDisconnectWaitsForConfirmedStandbyAndTimeoutKeepsConnection() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.CONNECTED);
+        when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+        when(controller.getControlUnitSystemMode()).thenReturn(1);
+        when(controller.stop32(true)).thenReturn(true);
+        controllerField.set(activity, controller);
+        Method update = MainActivity.class.getDeclaredMethod("updateDriveControls");
+        update.setAccessible(true);
+        update.invoke(activity);
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        verify(controller).stop32(true);
+        verify(controller, never()).disconnect();
+        assertTrue(!activity.findViewById(R.id.btnSpeedUp).isEnabled());
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(16));
+        verify(controller, never()).disconnect();
+        assertEquals(activity.getString(R.string.standby_disconnect_failed),
+                ((TextView) activity.findViewById(R.id.tvCockpitStatus)).getText().toString());
+
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        when(controller.isControlUnitInStandby()).thenReturn(true);
+        Field callback = MainActivity.class.getDeclaredField("callback");
+        callback.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callback.get(activity)).onWorkflowStatus("standby");
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller, times(1)).disconnect();
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        ((SmoovBleController.StatusCallback) callback.get(activity))
+                .onConnectionStateChanged(SmoovBleController.ConnectionState.DISCONNECTED);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(30));
+        verify(controller, never()).connect(anyString());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void cockpitDisconnectRejectsUnknownModeAndHandlesAlreadyStandby() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.CONNECTED);
+        when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+        when(controller.getControlUnitSystemMode()).thenReturn(-1);
+        controllerField.set(activity, controller);
+        Method update = MainActivity.class.getDeclaredMethod("updateDriveControls");
+        update.setAccessible(true);
+        update.invoke(activity);
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        verify(controller, never()).stop32(anyBoolean());
+        verify(controller, never()).disconnect();
+        when(controller.getControlUnitSystemMode()).thenReturn(1);
+        when(controller.stop32(true)).thenReturn(false);
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        verify(controller).stop32(true);
+        verify(controller, never()).disconnect();
+        when(controller.getControlUnitSystemMode()).thenReturn(2);
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        verify(controller).disconnect();
+        verify(controller, times(1)).stop32(true);
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void reconnectTimeoutCancelsRetryAndDoesNotWakeLater() throws Exception {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN,
+                        android.Manifest.permission.BLUETOOTH_CONNECT);
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        SmoovKeyStore store = mock(SmoovKeyStore.class);
+        when(controller.getKeyStore()).thenReturn(store);
+        when(store.loadDeviceAddress()).thenReturn("02:00:00:00:00:01");
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        when(controller.connect(anyString())).thenReturn(true);
+        controllerField.set(activity, controller);
+        for (String name : new String[]{"manualDisconnected", "storedSetupReady", "pinUnlocked"}) {
+            Field field = MainActivity.class.getDeclaredField(name);
+            field.setAccessible(true);
+            field.setBoolean(activity, true);
+        }
+        Method update = MainActivity.class.getDeclaredMethod("updateDriveControls");
+        update.setAccessible(true);
+        update.invoke(activity);
+        activity.findViewById(R.id.btnCockpitConnection).performClick();
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.CONNECTED);
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, false);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(61));
+        verify(controller).disconnect();
+        assertEquals(activity.getString(R.string.reconnect_wake_failed),
+                ((TextView) activity.findViewById(R.id.tvCockpitStatus)).getText().toString());
+        when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+        when(controller.getControlUnitSystemMode()).thenReturn(2);
+        Field callback = MainActivity.class.getDeclaredField("callback");
+        callback.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callback.get(activity)).onWorkflowStatus("standby");
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller, never()).wakeControlUnit32();
+        verify(controller, never()).stepSpeed32(anyInt(), anyBoolean());
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void manualDisconnectSurvivesConfigurationChangeButNotFreshStart() throws Exception {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN,
+                        android.Manifest.permission.BLUETOOTH_CONNECT);
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        SmoovKeyStore store = mock(SmoovKeyStore.class);
+        when(controller.getKeyStore()).thenReturn(store);
+        when(store.loadDeviceAddress()).thenReturn("02:00:00:00:00:01");
+        when(store.loadKey(anyString())).thenReturn(new byte[16]);
+        when(store.loadControlAddress(anyString())).thenReturn("02:00:00:00:00:02");
+        when(controller.connect(anyString())).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field manual = MainActivity.class.getDeclaredField("manualDisconnected");
+        manual.setAccessible(true);
+        manual.setBoolean(activity, true);
+        assertEquals(Boolean.TRUE, activity.onRetainCustomNonConfigurationInstance());
+        Method unlock = MainActivity.class.getDeclaredMethod("onPinUnlocked");
+        unlock.setAccessible(true);
+        unlock.invoke(activity);
+        verify(controller, never()).connect(anyString());
+
+        manual.setBoolean(activity, false);
+        unlock.invoke(activity);
+        verify(controller).connect("02:00:00:00:00:01");
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void disconnectedCockpitActionsReconnectThenWakeWithoutDriving() throws Exception {
+        org.robolectric.Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.BLUETOOTH_SCAN,
+                        android.Manifest.permission.BLUETOOTH_CONNECT);
+        for (int action = 0; action < 3; action++) {
+            ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+            MainActivity activity = lifecycle.get();
+            if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+                activity.findViewById(R.id.wizardCancel).performClick();
+            Field controllerField = MainActivity.class.getDeclaredField("controller");
+            controllerField.setAccessible(true);
+            SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+            SmoovBleController controller = mock(SmoovBleController.class);
+            SmoovKeyStore store = mock(SmoovKeyStore.class);
+            when(controller.getKeyStore()).thenReturn(store);
+            when(store.loadDeviceAddress()).thenReturn("02:00:00:00:00:01");
+            when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+            when(controller.connect(anyString())).thenReturn(true);
+            when(controller.wakeControlUnit32()).thenReturn(true);
+            controllerField.set(activity, controller);
+            for (String name : new String[]{"manualDisconnected", "storedSetupReady", "pinUnlocked"}) {
+                Field field = MainActivity.class.getDeclaredField(name);
+                field.setAccessible(true);
+                field.setBoolean(activity, true);
+            }
+            Method update = MainActivity.class.getDeclaredMethod("updateDriveControls");
+            update.setAccessible(true);
+            update.invoke(activity);
+            if (action == 0) activity.findViewById(R.id.btnCockpitConnection).performClick();
+            if (action == 1) {
+                activity.findViewById(R.id.btnSpeedUp).performClick();
+                verify(controller, never()).connect(anyString());
+                activity.findViewById(R.id.btnSpeedUp).performClick();
+            }
+            if (action == 2) activity.findViewById(R.id.btnShortStop).performLongClick();
+            verify(controller).connect("02:00:00:00:00:01");
+            verify(controller, never()).stepSpeed32(anyInt(), anyBoolean());
+            verify(controller, never()).stop32(anyBoolean());
+            when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.CONNECTED);
+            when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+            when(controller.getControlUnitSystemMode()).thenReturn(2);
+            Field callback = MainActivity.class.getDeclaredField("callback");
+            callback.setAccessible(true);
+            SmoovBleController.StatusCallback status = (SmoovBleController.StatusCallback) callback.get(activity);
+            status.onWorkflowStatus("standby");
+            shadowOf(Looper.getMainLooper()).idle();
+            verify(controller, times(1)).wakeControlUnit32();
+            status.onWorkflowStatus("standby");
+            shadowOf(Looper.getMainLooper()).idle();
+            verify(controller, times(1)).wakeControlUnit32();
+            when(controller.getControlUnitSystemMode()).thenReturn(1);
+            status.onReadinessChanged(true);
+            shadowOf(Looper.getMainLooper()).idle();
+            verify(controller, never()).stepSpeed32(anyInt(), anyBoolean());
+            verify(controller, never()).stop32(anyBoolean());
+            controllerField.set(activity, original);
+            lifecycle.destroy();
+        }
+    }
+
+    @Test
     public void replacingControlPairingWarnsThatPreviousPairingMayStopWorking() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
@@ -486,47 +706,6 @@ public class MainActivityDiagnosticsTest {
         org.robolectric.RuntimeEnvironment.getApplication()
                 .getSharedPreferences("display_settings", android.content.Context.MODE_PRIVATE)
                 .edit().clear().commit();
-    }
-
-    @Test
-    public void personalDataDialogSavesOnlyAfterConfirmation() throws Exception {
-        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
-        MainActivity activity = lifecycle.get();
-        Field controllerField = MainActivity.class.getDeclaredField("controller");
-        controllerField.setAccessible(true);
-        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
-        SmoovBleController controller = mock(SmoovBleController.class);
-        SmoovKeyStore store = mock(SmoovKeyStore.class);
-        when(controller.getKeyStore()).thenReturn(store);
-        when(store.loadPersonalData()).thenReturn("{\"firstname\":\"Beispiel\"}");
-        controllerField.set(activity, controller);
-        Field unlocked = MainActivity.class.getDeclaredField("pinUnlocked");
-        unlocked.setAccessible(true);
-        unlocked.setBoolean(activity, true);
-
-        activity.findViewById(R.id.btnPersonalData).performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
-        EditText first = firstEditText(dialog.getWindow().getDecorView());
-        assertNotNull(first);
-        assertEquals("Beispiel", first.getText().toString());
-        assertTrue((dialog.getWindow().getAttributes().flags
-                & android.view.WindowManager.LayoutParams.FLAG_SECURE) != 0);
-        first.setText("Test");
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
-        verify(store, never()).savePersonalData(anyString());
-
-        activity.findViewById(R.id.btnPersonalData).performClick();
-        shadowOf(Looper.getMainLooper()).idle();
-        dialog = (AlertDialog) ShadowDialog.getLatestDialog();
-        first = firstEditText(dialog.getWindow().getDecorView());
-        first.setText("Test");
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
-        ArgumentCaptor<String> data = ArgumentCaptor.forClass(String.class);
-        verify(store).savePersonalData(data.capture());
-        assertEquals("Test", new org.json.JSONObject(data.getValue()).getString("firstname"));
-        controllerField.set(activity, original);
-        lifecycle.destroy();
     }
 
     private EditText firstEditText(View view) {
@@ -786,6 +965,12 @@ public class MainActivityDiagnosticsTest {
         foreground.setBoolean(activity, true);
         start.invoke(activity);
         start.invoke(activity);
+        assertEquals(null, qrTarget.get(activity));
+        verify(launcher, never()).launch(
+                org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));
+        assertEquals(activity.getString(R.string.wizard_control_qr_help),
+                ((TextView) activity.findViewById(R.id.wizardMessage)).getText().toString());
+        activity.findViewById(R.id.wizardAction).performClick();
         assertEquals("CONTROL_UNIT", qrTarget.get(activity).toString());
         verify(launcher, times(1)).launch(
                 org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));

@@ -78,6 +78,35 @@ class MainActivity : AppCompatActivity() {
     private var speedHoldRepeated = false
     private var speedDownAt = 0L
     private var firstStandbyPlusAt = -1L
+    private var firstDisconnectedPlusAt = -1L
+    private var manualDisconnected = false
+    private var standbyDisconnectPending = false
+    private var reconnectWakePending = false
+    private var reconnectWakeSent = false
+    private var connectionActionError: Int? = null
+    private val standbyDisconnectTimeout = Runnable {
+        if (standbyDisconnectPending) {
+            standbyDisconnectPending = false
+            showConnectionActionError(R.string.standby_disconnect_failed)
+            updateDriveControls()
+        }
+    }
+    private val reconnectWakeTimeout = Runnable {
+        if (reconnectWakePending) {
+            reconnectWakePending = false
+            reconnectWakeSent = false
+            if (!controller.isControlUnitReadyForCommands()) {
+                autoConnectRequested = false
+                autoControlRequested = false
+                reconnectHandler.removeCallbacks(reconnect)
+                reconnectHandler.removeCallbacks(connectionWatchdog)
+                reconnectPending = false
+                controller.disconnect()
+            }
+            showConnectionActionError(R.string.reconnect_wake_failed)
+            updateDriveControls()
+        }
+    }
     private var stopTouchActive = false
     private var speedMonitorAttempted = false
     private var ledReadAttempted = false
@@ -186,6 +215,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        manualDisconnected = lastCustomNonConfigurationInstance == true
         setContentView(R.layout.activity_main)
         speedInMph = getSharedPreferences("display_settings", MODE_PRIVATE).getBoolean("speed_mph", false)
         updateSpeedDisplay()
@@ -193,6 +223,11 @@ class MainActivity : AppCompatActivity() {
         // Controller initialisieren
         controller = SmoovBleController(this)
         controller.setStatusCallback(callback)
+        try {
+            controller.keyStore.removePersonalData()
+        } catch (e: IllegalStateException) {
+            Toast.makeText(this, R.string.personal_delete_error, Toast.LENGTH_LONG).show()
+        }
 
         // UI-Elemente
         val tvStatus = findViewById<TextView>(R.id.tvStatus)
@@ -214,7 +249,7 @@ class MainActivity : AppCompatActivity() {
 
         val navigation = findViewById<BottomNavigationView>(R.id.bottomNavigation)
         navigation.setOnItemSelectedListener { item ->
-            if (setupStep != null) return@setOnItemSelectedListener false
+            if (setupStep != null || standbyDisconnectPending || reconnectWakePending) return@setOnItemSelectedListener false
             val control = item.itemId == R.id.navControl
             if (!control) {
                 endSpeedHold()
@@ -243,6 +278,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.wizardCopyDiagnostics).setOnClickListener { copyDiagnostics() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (standbyDisconnectPending || reconnectWakePending) return
                 if (setupStep != null) closeSetupWizard()
                 else if (navigation.selectedItemId != R.id.navControl) navigation.selectedItemId = R.id.navControl
                 else {
@@ -268,10 +304,16 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val toggleLight = {
-            if (currentLedState >= 0) controller.setTailLight(currentLedState and 4 == 0)
-            else controller.readTailLight()
+            if (!standbyDisconnectPending && !reconnectWakePending) {
+                if (currentLedState >= 0) controller.setTailLight(currentLedState and 4 == 0)
+                else controller.readTailLight()
+            }
         }
         findViewById<Button>(R.id.btnCockpitLight).setOnClickListener { toggleLight() }
+        findViewById<Button>(R.id.btnCockpitConnection).setOnClickListener {
+            if (controller.connectionState == ConnectionState.DISCONNECTED) reconnectAndWake()
+            else requestStandbyDisconnect()
+        }
         findViewById<Button>(R.id.btnSettingsLight).setOnClickListener { toggleLight() }
         findViewById<Button>(R.id.btnChargingLeds).setOnClickListener {
             if (currentLedState >= 0) controller.setChargingLeds(currentLedState and 1 == 0)
@@ -333,7 +375,6 @@ class MainActivity : AppCompatActivity() {
                 .show()
         }
         findViewById<Button>(R.id.btnMySettings).setOnClickListener { showActiveDriveSettingsDialog() }
-        findViewById<Button>(R.id.btnPersonalData).setOnClickListener { showPersonalDataDialog() }
         findViewById<Button>(R.id.btnSpeedUnit).setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle(R.string.speed_unit)
@@ -448,6 +489,9 @@ class MainActivity : AppCompatActivity() {
             requestDiscovery(DiscoveryTarget.CONTROL_UNIT)
         }
         btnConnect.setOnClickListener {
+            if (standbyDisconnectPending || reconnectWakePending && controller.connectionState != ConnectionState.DISCONNECTED) {
+                return@setOnClickListener
+            }
             if (!pinUnlocked) return@setOnClickListener
             if (controller.getConnectionState() != ConnectionState.DISCONNECTED) {
                 autoConnectRequested = false
@@ -595,6 +639,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnSpeedUp.setOnClickListener {
+            if (manualDisconnected && controller.connectionState == ConnectionState.DISCONNECTED) {
+                val now = SystemClock.uptimeMillis()
+                if (firstDisconnectedPlusAt >= 0 && now - firstDisconnectedPlusAt <= 2000) {
+                    firstDisconnectedPlusAt = -1
+                    reconnectAndWake()
+                } else {
+                    firstDisconnectedPlusAt = now
+                    Toast.makeText(this, R.string.press_plus_again, Toast.LENGTH_SHORT).show()
+                }
+                return@setOnClickListener
+            }
             if (controller.isControlUnitInStandby()) {
                 val now = SystemClock.uptimeMillis()
                 if (firstStandbyPlusAt >= 0 && now - firstStandbyPlusAt <= 2000) {
@@ -650,11 +705,12 @@ class MainActivity : AppCompatActivity() {
         val longStopAction = {
             endSpeedHold()
             firstStandbyPlusAt = -1
-            when (controller.getControlUnitSystemMode()) {
-                1 -> if (controller.stop32(true)) {
+            when {
+                manualDisconnected && controller.connectionState == ConnectionState.DISCONNECTED -> reconnectAndWake()
+                controller.getControlUnitSystemMode() == 1 -> if (controller.stop32(true)) {
                     Toast.makeText(this, R.string.standby_requested, Toast.LENGTH_SHORT).show()
                 }
-                2 -> controller.wakeControlUnit32()
+                controller.getControlUnitSystemMode() == 2 -> controller.wakeControlUnit32()
                 else -> Toast.makeText(this, R.string.mode_not_known, Toast.LENGTH_SHORT).show()
             }
             updateDriveControls()
@@ -705,7 +761,10 @@ class MainActivity : AppCompatActivity() {
                     controller.keyStore.loadKey("CU:$address") != null
                 storedSetupReady = paired &&
                     controller.keyStore.loadControlAddress(address) != null
-                if (paired) {
+                updateDriveControls()
+                if (paired && manualDisconnected && storedSetupReady) {
+                    return
+                } else if (paired) {
                     if (!storedSetupReady) showSetupWizard(SetupStep.WAIT_POWER)
                     autoConnectRequested = true
                     autoControlRequested = true
@@ -716,6 +775,7 @@ class MainActivity : AppCompatActivity() {
                     } else if (foreground) {
                         if (!controller.connect(address)) scheduleReconnect() else startConnectionWatchdog()
                     }
+
                 } else {
                     startSetupWizard()
                 }
@@ -724,6 +784,116 @@ class MainActivity : AppCompatActivity() {
             }
         } catch (e: IllegalStateException) {
             Toast.makeText(this, R.string.saved_setup_read_error, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun showConnectionActionError(message: Int) {
+        connectionActionError = message
+        findViewById<TextView>(R.id.tvWorkflow).setText(message)
+        findViewById<TextView>(R.id.tvCockpitStatus).setText(message)
+        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    private fun requestStandbyDisconnect() {
+        if (standbyDisconnectPending || reconnectWakePending) return
+        connectionActionError = null
+        endSpeedHold()
+        controller.cancelQueuedSpeedSteps(false)
+        if (!controller.isControlUnitReadyForCommands() || controller.isWakeConfirmationPending) {
+            showConnectionActionError(R.string.standby_disconnect_failed)
+            return
+        }
+        when (controller.getControlUnitSystemMode()) {
+            2 -> finishStandbyDisconnect()
+            1 -> {
+                standbyDisconnectPending = true
+                updateDriveControls()
+                if (controller.stop32(true)) {
+                    reconnectHandler.postDelayed(standbyDisconnectTimeout, 15_000)
+                } else {
+                    standbyDisconnectPending = false
+                    showConnectionActionError(R.string.standby_disconnect_failed)
+                    updateDriveControls()
+                }
+            }
+            else -> showConnectionActionError(R.string.standby_disconnect_failed)
+        }
+    }
+
+    private fun finishStandbyDisconnect() {
+        standbyDisconnectPending = false
+        reconnectHandler.removeCallbacks(standbyDisconnectTimeout)
+        manualDisconnected = true
+        autoConnectRequested = false
+        autoControlRequested = false
+        reconnectHandler.removeCallbacks(reconnect)
+        reconnectHandler.removeCallbacks(connectionWatchdog)
+        reconnectPending = false
+        remoteEnabled = false
+        controller.disconnect()
+        updateDriveControls()
+    }
+
+    private fun reconnectAndWake() {
+        if (reconnectWakePending || standbyDisconnectPending ||
+            controller.connectionState != ConnectionState.DISCONNECTED) return
+        connectionActionError = null
+        if (!storedSetupReady) {
+            showConnectionActionError(R.string.reconnect_no_setup)
+            return
+        }
+        if (!hasBluetoothPermissions()) {
+            checkPermissions()
+            showConnectionActionError(R.string.bluetooth_permission_connect)
+            return
+        }
+        val address = try {
+            controller.keyStore.loadDeviceAddress()
+        } catch (e: IllegalStateException) {
+            showConnectionActionError(R.string.saved_setup_read_error)
+            return
+        }
+        if (address == null) {
+            showConnectionActionError(R.string.reconnect_no_address)
+            return
+        }
+        findViewById<EditText>(R.id.etDeviceMac).setText(address)
+        reconnectWakePending = true
+        reconnectWakeSent = false
+        firstDisconnectedPlusAt = -1
+        reconnectHandler.postDelayed(reconnectWakeTimeout, 60_000)
+        findViewById<Button>(R.id.btnConnect).performClick()
+        updateDriveControls()
+    }
+
+    private fun updateConnectionAction() {
+        if (standbyDisconnectPending) {
+            if (!controller.isControlUnitReadyForCommands()) {
+                standbyDisconnectPending = false
+                reconnectHandler.removeCallbacks(standbyDisconnectTimeout)
+                showConnectionActionError(R.string.standby_disconnect_failed)
+            } else if (controller.isControlUnitInStandby) {
+                finishStandbyDisconnect()
+                return
+            }
+        }
+        if (!reconnectWakePending || !controller.isControlUnitReadyForCommands()) return
+        when (controller.getControlUnitSystemMode()) {
+            1 -> if (!controller.isWakeConfirmationPending) {
+                reconnectWakePending = false
+                reconnectWakeSent = false
+                manualDisconnected = false
+                reconnectHandler.removeCallbacks(reconnectWakeTimeout)
+            }
+            2 -> if (!reconnectWakeSent) {
+                reconnectWakeSent = true
+                if (!controller.wakeControlUnit32()) {
+                    reconnectWakePending = false
+                    reconnectWakeSent = false
+                    reconnectHandler.removeCallbacks(reconnectWakeTimeout)
+                    showConnectionActionError(R.string.reconnect_wake_failed)
+                }
+            }
         }
     }
 
@@ -739,6 +909,9 @@ class MainActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.tvCockpitStatus).text = message
             Toast.makeText(this, message, Toast.LENGTH_LONG).show()
             autoConnectRequested = false
+            reconnectWakePending = false
+            reconnectWakeSent = false
+            reconnectHandler.removeCallbacks(reconnectWakeTimeout)
             if (setupStep != null) {
                 setupStep = SetupStep.SEARCH_POWER
                 renderSetupWizard()
@@ -781,9 +954,14 @@ class MainActivity : AppCompatActivity() {
         reconnectHandler.removeCallbacks(reconnect)
         reconnectHandler.removeCallbacks(connectionWatchdog)
         reconnectPending = false
+        reconnectWakePending = false
+        reconnectWakeSent = false
+        reconnectHandler.removeCallbacks(reconnectWakeTimeout)
+        connectionActionError = R.string.reconnect_failed
         findViewById<TextView>(R.id.tvWorkflow).setText(R.string.reconnect_failed)
         findViewById<TextView>(R.id.tvCockpitStatus).setText(R.string.reconnect_failed)
         Toast.makeText(this, R.string.reconnect_failed, Toast.LENGTH_LONG).show()
+        updateDriveControls()
     }
 
     private val callback = object : SmoovBleController.StatusCallback {
@@ -831,6 +1009,7 @@ class MainActivity : AppCompatActivity() {
                 if (state == ConnectionState.DISCONNECTED) {
                     remoteEnabled = false
                 }
+                updateConnectionAction()
                 if (!controller.isAesCommunicationReady) {
                     batteryHandler.removeCallbacks(batteryPoll)
                     batteryHandler.removeCallbacks(batteryStale)
@@ -858,6 +1037,7 @@ class MainActivity : AppCompatActivity() {
         override fun onWorkflowStatus(message: String) {
             runOnUiThread {
                 findViewById<TextView>(R.id.tvWorkflow).text = message
+                updateConnectionAction()
                 updatePairingControls()
                 updatePowerUnitQrControls()
                 updateDriveControls()
@@ -878,6 +1058,7 @@ class MainActivity : AppCompatActivity() {
         override fun onReadinessChanged(ready: Boolean) {
             runOnUiThread {
                 remoteEnabled = ready && controller.isControlUnitReadyForCommands()
+                updateConnectionAction()
                 updateDriveControls()
                 updateSetupWizard()
             }
@@ -1100,6 +1281,12 @@ class MainActivity : AppCompatActivity() {
 
         override fun onError(msg: String) {
             runOnUiThread {
+                if (reconnectWakePending && reconnectWakeSent && !controller.isWakeConfirmationPending) {
+                    reconnectWakePending = false
+                    reconnectWakeSent = false
+                    reconnectHandler.removeCallbacks(reconnectWakeTimeout)
+                    showConnectionActionError(R.string.reconnect_wake_failed)
+                }
                 Toast.makeText(this@MainActivity, getString(R.string.error_value, msg), Toast.LENGTH_LONG).show()
                 updatePairingControls()
                 findViewById<TextView>(R.id.tvWorkflow).text = getString(R.string.error_value, msg)
@@ -1132,71 +1319,6 @@ class MainActivity : AppCompatActivity() {
                 String.format(java.util.Locale.getDefault(), "%.2f %s",
                     value * 0.0036 / if (speedInMph) 1.609344 else 1.0, unit))
         }
-    }
-
-    private fun showPersonalDataDialog() {
-        if (!pinUnlocked) return
-        val saved = try {
-            val data = controller.keyStore.loadPersonalData()
-            if (data == null) org.json.JSONObject() else org.json.JSONObject(data)
-        } catch (e: IllegalStateException) {
-            Toast.makeText(this, R.string.personal_read_error, Toast.LENGTH_LONG).show()
-            return
-        } catch (e: org.json.JSONException) {
-            Toast.makeText(this, R.string.personal_corrupt, Toast.LENGTH_LONG).show()
-            return
-        }
-        val names = listOf(
-            "firstname" to R.string.first_name, "name" to R.string.last_name, "street" to R.string.street,
-            "houseno" to R.string.house_number, "plz" to R.string.postal_code,
-            "city" to R.string.city, "country" to R.string.country,
-            "phone" to R.string.phone, "mobile" to R.string.mobile, "email" to R.string.email
-        )
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(32, 0, 32, 0)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
-            }
-        }
-        val fields = names.map { (key, label) ->
-            EditText(this).apply {
-                setHint(label)
-                isSaveEnabled = false
-                inputType = when (key) {
-                    "phone", "mobile" -> InputType.TYPE_CLASS_PHONE
-                    "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-                    else -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-                }
-                setText(saved.optString(key, ""))
-                content.addView(this)
-            }
-        }
-        val scroll = android.widget.ScrollView(this).apply { addView(content) }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(R.string.personal_data)
-            .setMessage(R.string.personal_local)
-            .setView(scroll)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.save, null)
-            .create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                try {
-                    val data = org.json.JSONObject()
-                    names.forEachIndexed { index, (key, _) -> data.put(key, fields[index].text.toString()) }
-                    controller.keyStore.savePersonalData(data.toString())
-                    dialog.dismiss()
-                } catch (e: IllegalStateException) {
-                    Toast.makeText(this, R.string.personal_save_error, Toast.LENGTH_LONG).show()
-                } catch (e: org.json.JSONException) {
-                    Toast.makeText(this, R.string.personal_process_error, Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        dialog.window?.setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE,
-            android.view.WindowManager.LayoutParams.FLAG_SECURE)
-        dialog.show()
     }
 
     private fun showDeviceSettingDialog(setting: SmoovBleController.DeviceSetting, value: ByteArray) {
@@ -1626,7 +1748,7 @@ class MainActivity : AppCompatActivity() {
                 closeSetupWizard()
                 return
             }
-            automaticQrPending = setupStep == SetupStep.POWER_QR || setupStep == SetupStep.CONTROL_QR
+            automaticQrPending = setupStep == SetupStep.POWER_QR
             renderSetupWizard()
             startPendingSetupQr()
         }
@@ -1728,7 +1850,19 @@ class MainActivity : AppCompatActivity() {
             currentProfile in 2..5 && currentDriveSettings != null &&
                 controller.isAesCommunicationReady && mode == 2 && !controller.isDriveSettingsReadPending
         if (mode != 2 || !cuReady) firstStandbyPlusAt = -1
+        val actionPending = standbyDisconnectPending || reconnectWakePending
+        val disconnectedGestures = manualDisconnected && storedSetupReady &&
+            controller.connectionState == ConnectionState.DISCONNECTED && !actionPending
+        findViewById<TextView>(R.id.tvCockpitProfile).isEnabled = !actionPending
+        findViewById<Button>(R.id.btnCockpitConnection).apply {
+            setText(if (controller.connectionState == ConnectionState.DISCONNECTED) R.string.connect else R.string.disconnect_connection)
+            isEnabled = !actionPending && (controller.connectionState == ConnectionState.DISCONNECTED && storedSetupReady ||
+                controller.connectionState == ConnectionState.CONNECTED)
+        }
         findViewById<TextView>(R.id.tvCockpitStatus).text = when {
+            standbyDisconnectPending -> getString(R.string.standby_disconnecting)
+            reconnectWakePending -> getString(R.string.reconnect_waking)
+            connectionActionError != null -> getString(connectionActionError!!)
             !cuReady -> getString(R.string.drive_disconnected)
             controller.isWakeConfirmationPending() -> getString(R.string.waking)
             mode == 1 -> getString(R.string.connected)
@@ -1742,22 +1876,22 @@ class MainActivity : AppCompatActivity() {
             else -> getString(R.string.control_mode_value, mode)
         }
         findViewById<Button>(R.id.btnSpeedUp).apply {
-            isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
+            isEnabled = disconnectedGestures || (!actionPending && cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending())
         }
         findViewById<Button>(R.id.btnSpeedDown).apply {
-            isEnabled = cuReady && remoteEnabled && mode == 1 && !controller.isWakeConfirmationPending()
+            isEnabled = !actionPending && cuReady && remoteEnabled && mode == 1 && !controller.isWakeConfirmationPending()
         }
 
         btnShortStop.apply {
-            isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
+            isEnabled = disconnectedGestures || (!actionPending && cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending())
             setText(if (mode == 2) R.string.hold_to_wake else R.string.stop_hold_standby)
         }
         btnLongStop.apply {
-            isEnabled = cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
+            isEnabled = !actionPending && cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending()
             setText(if (mode == 2) R.string.wake_from_standby else R.string.standby)
         }
         btnWakeControlUnit.apply {
-            isEnabled = cuReady && controller.isControlUnitInStandby() &&
+            isEnabled = !actionPending && cuReady && controller.isControlUnitInStandby() &&
                 !controller.isWakeConfirmationPending()
             setText(if (controller.isWakeConfirmationPending()) {
                 R.string.waking
@@ -1777,7 +1911,8 @@ class MainActivity : AppCompatActivity() {
                     speedHoldRepeated = false
                     speedDownAt = SystemClock.uptimeMillis()
                     view.isPressed = true
-                    if (controller.isControlUnitInStandby()) return@setOnTouchListener true
+                    if (controller.isControlUnitInStandby() || manualDisconnected &&
+                        controller.connectionState == ConnectionState.DISCONNECTED) return@setOnTouchListener true
                     val repeat = object : Runnable {
                         override fun run() {
                             if (speedHoldButton !== button || !button.isEnabled) return
@@ -1838,6 +1973,7 @@ class MainActivity : AppCompatActivity() {
         reconnectPending = false
         endSpeedHold()
         firstStandbyPlusAt = -1
+        firstDisconnectedPlusAt = -1
         stopTouchActive = false
         super.onPause()
     }
@@ -1972,9 +2108,14 @@ class MainActivity : AppCompatActivity() {
         autoControlRequested = false
         reconnectHandler.removeCallbacks(reconnect)
         reconnectHandler.removeCallbacks(connectionWatchdog)
+        reconnectHandler.removeCallbacks(standbyDisconnectTimeout)
+        reconnectHandler.removeCallbacks(reconnectWakeTimeout)
         stopDiscoveryScan()
         clearDiscoverySelection()
         controller.disconnect()
         controller.keyStore.lock()
     }
+
+    override fun onRetainCustomNonConfigurationInstance(): Any =
+        manualDisconnected || standbyDisconnectPending || reconnectWakePending
 }

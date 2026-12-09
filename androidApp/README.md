@@ -13,7 +13,7 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 ### Verbindung & Einrichtung (Setup-Assistent)
 - **Suche nach der Power Unit (PU / Antrieb)** über BLE-Scan am Endpunkt `...:7D:F6` (Name `smoov_XXXXXXXX7DF6`).
 - **QR-Code des Antriebs scannen** (22-stellige UPK) → lokaler 16-Byte AES-Key wird abgeleitet, AES-Kanal zur PU aufgebaut.
-- **QR-Code der Bedieneinheit (CU / EBE) scannen** → CU-Key wird über die bestehende PU-Verbindung an den Antrieb übertragen (SID 0x18, PID 0x10).
+- **QR-Code der Bedieneinheit (CU / EBE) scannen** → nach einem Hinweis den Scan starten; der CU-Key wird über die bestehende PU-Verbindung an den Antrieb übertragen (SID 0x18, PID 0x10).
 - **32-Endpunkt (Control Unit)** `...:82:32` (Name `O10CU_XXXXXXXX8232`) wird gesucht und die Dauersitzung aufgebaut (SRC=0x04, DST=0x00).
 - Geräteadressen und AES-Keys werden **verschlüsselt im Android Keystore** (`EncryptedSharedPreferences`) gespeichert.
 - Einrichtung kann jederzeit abgebrochen und erneut gestartet werden.
@@ -22,6 +22,8 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 - **Fahrprofile:** ECO, TOUR, SPORT, MY (umschaltbar, erfordert gespeicherte vollständige Fahrwerte des Zielprofils).
 - **Geschwindigkeitsschritte:** Plus/Minus-Einzelschritte (SID 0x01, PID 0xE2) mit Langdruck-Wiederholung und automatischem Aufwecken aus dem Standby.
 - **Kurzstopp / Langstopp (Standby):** SID 0x01, PID 0xF2 (3-Byte-Payload, Varianten A/B aus den Original-Mitschnitten).
+- **Verbindung trennen / verbinden:** Die Cockpit-Schaltfläche fordert zunächst Standby an und trennt erst nach dessen Bestätigung. Danach verbinden die Schaltfläche, zweimal Plus oder langes Halten von Stopp erneut und wecken den Antrieb auf, ohne erneutes Pairing. Die bestehende 32-Sitzungsinitialisierung sendet dabei ihren ON-Schritt bereits vor dem ersten Moduslesen. Nach einem App-Neustart ist automatisches Verbinden wieder möglich.
+- Der neue Trenn- und Wiederverbindungsablauf ist noch nicht am Gerät getestet; nur am gesicherten Werkstattaufbau prüfen.
 - **Rücklicht ein/aus**, **Signaltöne**, **Montageseite**, **Standby-/Abschaltzeiten**.
 - **Akku-Anzeige:** Power Unit + Control Unit (SOC), ca. einmal pro Minute im Vordergrund aufgefrischt.
 - **Geschwindigkeitsanzeige** in km/h oder mph umstellbar.
@@ -64,7 +66,7 @@ Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic 
 | `com.wheelchairdrivecontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
 | `ble.SmoovBleController` | BLE/GATT-Controller: Verbindung zu PU (F6) und CU (32), AES-Sessions, Write-Queue, Reconnect, Pairing-State-Machine |
 | `ble.SmoovControlUnitSession` | Zustandsmaschine für die 32-Sitzung (nachgebaut aus echtem Fernbedienungs-Traffic): Init, Polling-Loop, ACKs, Timeouts, injizierte Fahrbefehle |
-| `ble.SmoovKeyStore` | Verschlüsselter Speicher (Android Keystore / `EncryptedSharedPreferences`) für MAC-Adressen, AES-Keys, CU-Adressen, Fahrprofile, persönliche Daten |
+| `ble.SmoovKeyStore` | Verschlüsselter Speicher (Android Keystore / `EncryptedSharedPreferences`) für MAC-Adressen, AES-Keys, CU-Adressen und Fahrprofile; frühere persönliche Daten werden beim App-Start entfernt |
 | `ble.SmoovClassicController` | Legacy Bluetooth-Classic / SPP (RFCOMM) – unverändert gelassen, Referenz / Fallback |
 | `crypto.SmoovPacketBuilder` | Baut SPP-Pakete (mit/ohne Protocol-ID) für F6 und 32, inkl. F2-Stopp, E2-Speed, Pairing-Probe, ACKs |
 | `crypto.SmoovEncryptor` / `SmoovDecryptor` | AES-128-CBC / ECB, IV-Verschlüsselung, CRC-16, Byte-Stuffing (analog m5squared) |

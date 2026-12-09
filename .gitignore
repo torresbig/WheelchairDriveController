@@ -33,3 +33,4 @@ out/
 qr_to_key.py
 extract_f2*.py
 SmoovController_app/implementation_plan.artifact.md
+androidApp/implementation_plan.artifact.md

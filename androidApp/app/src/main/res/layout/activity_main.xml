@@ -135,12 +135,6 @@
             android:text="@string/wizard_restart" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/btnPersonalData"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/personal_data" />
-
-        <com.google.android.material.button.MaterialButton
             android:id="@+id/btnSpeedUnit"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

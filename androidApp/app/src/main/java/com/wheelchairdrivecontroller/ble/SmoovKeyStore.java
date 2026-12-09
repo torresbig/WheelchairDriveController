@@ -21,6 +21,7 @@ public class SmoovKeyStore {
 
     private final android.content.Context context;
     private final android.content.SharedPreferences suppliedPrefs;
+    private final android.content.SharedPreferences suppliedOldPrefs;
     private final java.util.Map<String, byte[]> cache = new java.util.HashMap<>();
     private SmoovPinStore pinStore;
 
@@ -29,16 +30,26 @@ public class SmoovKeyStore {
     }
 
     SmoovKeyStore(android.content.Context context, android.content.SharedPreferences suppliedPrefs) {
+        this(context, suppliedPrefs, null);
+    }
+
+    SmoovKeyStore(android.content.Context context, android.content.SharedPreferences suppliedPrefs,
+                  android.content.SharedPreferences suppliedOldPrefs) {
         this.context = context.getApplicationContext();
         this.suppliedPrefs = suppliedPrefs;
+        this.suppliedOldPrefs = suppliedOldPrefs;
     }
 
     private android.content.SharedPreferences getPrefs() {
         if (suppliedPrefs != null) return suppliedPrefs;
+        return encryptedPrefs(PREFS_NAME);
+    }
+
+    private android.content.SharedPreferences encryptedPrefs(String name) {
         try {
             String masterKeyAlias = MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC);
             return EncryptedSharedPreferences.create(
-                    PREFS_NAME,
+                    name,
                     masterKeyAlias,
                     context,
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
@@ -108,12 +119,22 @@ public class SmoovKeyStore {
         return getValue("_control_address:" + powerAddress);
     }
 
-    public synchronized void savePersonalData(String data) {
-        putValue("_personal_data", data);
+    public synchronized void removePersonalData() {
+        try {
+            removePersonalDataFrom(getPrefs());
+            java.io.File oldFile = new java.io.File(context.getApplicationInfo().dataDir,
+                    "shared_prefs/smoov_enc_keys.xml");
+            if (suppliedOldPrefs != null) removePersonalDataFrom(suppliedOldPrefs);
+            else if (oldFile.exists()) removePersonalDataFrom(encryptedPrefs("smoov_enc_keys"));
+        } catch (SecurityException e) {
+            throw new IllegalStateException("Persönliche Daten konnten nicht gelöscht werden", e);
+        }
     }
 
-    public synchronized String loadPersonalData() {
-        return getValue("_personal_data");
+    static void removePersonalDataFrom(android.content.SharedPreferences prefs) {
+        if (prefs.contains("_personal_data") && !prefs.edit().remove("_personal_data").commit()) {
+            throw new IllegalStateException("Persönliche Daten konnten nicht gelöscht werden");
+        }
     }
 
     public synchronized void saveDriveProfile(String powerAddress, int profile, byte[] settings) {
