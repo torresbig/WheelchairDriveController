@@ -1,8 +1,16 @@
 # WheelchairDriveController – Android-Steuerung für den Alber SMOOV One
 
-Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Projekts. Die App ermöglicht es, einen Alber SMOOV One Rollstuhl-Antrieb über Bluetooth Low Energy (BLE/GATT) selbst zu steuern, auszulesen und einzurichten – als Alternative zur offiziellen Hersteller-App.
+Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Projekts. Die App ermöglicht es, einen Alber SMOOV One Rollstuhl-Antrieb über Bluetooth Low Energy (BLE/GATT) selbst zu steuern, auszulesen und einzurichten – als Alternative zur offiziellen Hersteller-App und der Hardware-Fernbedienung
 
 Dies ist ein **Hobbyprojekt ohne finanzielle Absichten**. Es ist auch ein **Vibe-Coding-Projekt**: Änderungen können Fehler enthalten und den SMOOV beschädigen. Die Nutzung erfolgt auf eigene Verantwortung; die App ist kein Herstellerprodukt.
+
+Die Idee ist einstanden, da meine Hardware-Fernbedieung des Smoovs defekt war und eine neue um die 500 Euro gekostet hätte. Das wollte ich nicht und hab die Steuerung über das Handy in Angriff genommen. 
+
+## geplante Features 
+- optimierung der aktuellen App
+- Sprachsteuerung übers Handy
+- Steuerung über M5Stack Dial (ESP32-S3)
+  
 
 > **Wichtiger Sicherheitshinweis vorab:** Diese App ist **nicht sicherheitszertifiziert**. Der Kurzstopp ist **kein Not-Aus**. Tests nur in der Werkstatt: Der Antrieb darf nicht am Rollstuhl montiert sein und muss auf einem gesicherten Ständer stehen. Der physische Ein-/Ausschalter und lösbare Kabelverbindungen müssen erreichbar sein. Siehe die Sicherheitsregeln weiter unten.
 
