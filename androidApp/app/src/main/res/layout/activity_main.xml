@@ -144,7 +144,7 @@
             android:id="@+id/btnSignalMonitor"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="@string/signal_settings" />
+            android:text="@string/signal_settings_off" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/btnLanguage"

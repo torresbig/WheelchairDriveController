@@ -138,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     private val signalUiTick = object : Runnable {
         override fun run() {
             if (!foreground || !::controller.isInitialized) return
+            updateSignalSettingsLabel()
             if (SmoovSignalService.active) {
                 renderSignal(SmoovSignalService.rssi.takeIf { SmoovSignalService.isFresh() },
                     SmoovSignalService.status)
@@ -146,15 +147,7 @@ class MainActivity : AppCompatActivity() {
                 renderSignal(null, SmoovSignalService.status ?: getString(R.string.signal_interrupted))
                 updateDriveControls()
             } else {
-                controller.readControlSignal(object : SmoovBleController.SignalCallback {
-                    override fun onSignal(rssi: Int) {
-                        if (foreground && !SmoovSignalService.active) renderSignal(rssi, null)
-                    }
-
-                    override fun onSignalUnavailable(reason: String) {
-                        if (foreground && !SmoovSignalService.active) renderSignal(null, reason)
-                    }
-                })
+                findViewById<TextView>(R.id.tvControlSignal).setText(R.string.signal_disabled)
             }
             signalUiHandler.postDelayed(this, 5_000)
         }
@@ -256,6 +249,7 @@ class MainActivity : AppCompatActivity() {
             ?: SmoovBleController(this)
         SmoovSignalService.attachActivity(this)
         controller.setStatusCallback(callback)
+        remoteEnabled = controller.isControlUnitReadyForCommands
         try {
             controller.keyStore.removePersonalData()
         } catch (e: IllegalStateException) {
@@ -427,11 +421,11 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(this, R.string.unit_save_error, Toast.LENGTH_LONG).show()
                     }
-                    findViewById<Button>(R.id.btnSignalMonitor).setOnClickListener { showSignalSettings() }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
         }
+        findViewById<Button>(R.id.btnSignalMonitor).setOnClickListener { showSignalSettings() }
         findViewById<Button>(R.id.btnLanguage).setOnClickListener {
             val tags = arrayOf("de", "en")
             val current = AppCompatDelegate.getApplicationLocales()[0]?.language
@@ -1768,6 +1762,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.tvControlSignal).text = details.joinToString("\n")
     }
 
+    private fun updateSignalSettingsLabel() {
+        findViewById<Button>(R.id.btnSignalMonitor).setText(
+            if (SmoovSignalService.active) R.string.signal_settings_on else R.string.signal_settings_off)
+    }
+
     private fun stopSignalMonitoring(): Boolean {
         if (!SmoovSignalService.active) return true
         val recoveryWasPending = SmoovSignalService.recoveryPending
@@ -1775,6 +1774,7 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, R.string.signal_save_failed, Toast.LENGTH_LONG).show()
             return false
         }
+        updateSignalSettingsLabel()
         if (recoveryWasPending) {
             autoConnectRequested = false
             autoControlRequested = false
@@ -1852,6 +1852,7 @@ class MainActivity : AppCompatActivity() {
                 reconnectHandler.removeCallbacks(reconnect)
                 reconnectHandler.removeCallbacks(connectionWatchdog)
                 reconnectPending = false
+                updateSignalSettingsLabel()
                 dialog.dismiss()
                 signalUiHandler.removeCallbacks(signalUiTick)
                 if (foreground) signalUiHandler.post(signalUiTick)

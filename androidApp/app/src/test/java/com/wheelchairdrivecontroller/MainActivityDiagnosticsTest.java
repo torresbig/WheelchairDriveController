@@ -5,6 +5,7 @@ import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -51,6 +52,140 @@ import com.google.android.material.bottomnavigation.BottomNavigationView;
 @Config(sdk = 34, qualifiers = "de")
 @LooperMode(LooperMode.Mode.PAUSED)
 public class MainActivityDiagnosticsTest {
+    @Test
+    public void signalSettingsOpenWithoutChangingSpeedUnitAndRequireThresholds() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navSettings);
+        activity.getSharedPreferences("signal_thresholds", 0).edit().clear().commit();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals(activity.getString(R.string.signal_settings_off),
+                ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
+        assertEquals(activity.getString(R.string.signal_disabled),
+                ((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString());
+        verify(controller, never()).readControlSignal(any());
+        assertTrue(activity.findViewById(R.id.btnSignalMonitor).performClick());
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(dialog.isShowing());
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        assertTrue(dialog.isShowing());
+        assertTrue(!SmoovSignalService.Companion.getActive());
+        dialog.dismiss();
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void signalMonitoringCanBeDisabledFromSettings() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navSettings);
+        Field active = SmoovSignalService.class.getDeclaredField("active");
+        Field stopping = SmoovSignalService.class.getDeclaredField("stopping");
+        active.setAccessible(true);
+        stopping.setAccessible(true);
+        try {
+            active.setBoolean(null, true);
+            Field tick = MainActivity.class.getDeclaredField("signalUiTick");
+            tick.setAccessible(true);
+            ((Runnable) tick.get(activity)).run();
+            assertEquals(activity.getString(R.string.signal_settings_on),
+                    ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
+            activity.findViewById(R.id.btnSignalMonitor).performClick();
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(!SmoovSignalService.Companion.getActive());
+            assertEquals(activity.getString(R.string.signal_settings_off),
+                    ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
+            shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(activity.getString(R.string.signal_disabled),
+                    ((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString());
+        } finally {
+            active.setBoolean(null, false);
+            stopping.setBoolean(null, false);
+            lifecycle.destroy();
+        }
+    }
+
+    @Test
+    @Config(sdk = 32)
+    public void savedThresholdsDoNotAutomaticallyEnableMonitoring() throws Exception {
+        android.content.SharedPreferences prefs = org.robolectric.RuntimeEnvironment.getApplication()
+                .getSharedPreferences("signal_thresholds", 0);
+        prefs.edit().putInt("standby", -95).putInt("warning", -85).putInt("recovery", -75).commit();
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navSettings);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(!SmoovSignalService.Companion.getActive());
+        assertEquals(activity.getString(R.string.signal_settings_off),
+                ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
+        prefs.edit().clear().commit();
+        lifecycle.destroy();
+    }
+
+    @Test
+    @Config(sdk = 32)
+    public void validSavedThresholdsCanBeEnabledExplicitly() throws Exception {
+        android.content.SharedPreferences prefs = org.robolectric.RuntimeEnvironment.getApplication()
+                .getSharedPreferences("signal_thresholds", 0);
+        prefs.edit().putInt("standby", -95).putInt("warning", -85).putInt("recovery", -75).commit();
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navSettings);
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        Field ready = MainActivity.class.getDeclaredField("storedSetupReady");
+        Field active = SmoovSignalService.class.getDeclaredField("active");
+        Field stopping = SmoovSignalService.class.getDeclaredField("stopping");
+        Field shared = SmoovSignalService.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        ready.setAccessible(true);
+        active.setAccessible(true);
+        stopping.setAccessible(true);
+        shared.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.isControlUnitReadyForCommands()).thenReturn(true);
+        controllerField.set(activity, controller);
+        ready.setBoolean(activity, true);
+        try {
+            activity.findViewById(R.id.btnSignalMonitor).performClick();
+            AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            assertTrue(String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast()),
+                    SmoovSignalService.Companion.getActive());
+            assertEquals(activity.getString(R.string.signal_settings_on),
+                    ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
+            assertTrue(SmoovSignalService.Companion.stop(activity));
+        } finally {
+            SmoovSignalService.Companion.clearInterruption(activity);
+            active.setBoolean(null, false);
+            stopping.setBoolean(null, false);
+            shared.set(null, null);
+            controllerField.set(activity, original);
+            prefs.edit().clear().commit();
+            lifecycle.destroy();
+        }
+    }
+
     @Test
     @Config(sdk = 32)
     public void languageChangeRequiresConfirmationAndSelectsEnglish() {
@@ -1370,6 +1505,10 @@ public class MainActivityDiagnosticsTest {
     public void diagnosticUpdatesDoNotMoveEitherScrollView() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE)
+            activity.findViewById(R.id.wizardCancel).performClick();
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navConnection);
         Method addDiagnostic = MainActivity.class.getDeclaredMethod("addDiagnostic", String.class);
         addDiagnostic.setAccessible(true);
         for (int i = 0; i < 50; i++) {

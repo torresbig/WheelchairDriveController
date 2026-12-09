@@ -41,4 +41,16 @@ public class SmoovSignalMonitorTest {
         assertEquals(SmoovSignalMonitor.Event.NONE, m.sample(-96, 45_000));
         assertEquals(SmoovSignalMonitor.Event.STANDBY, m.sample(-96, 50_000));
     }
+
+    @Test
+    public void rearmAllowsNewStandbyAfterRecovery() {
+        SmoovSignalMonitor m = new SmoovSignalMonitor(-95, -85, -75);
+        m.sample(-96, 0);
+        m.sample(-96, 5_000);
+        assertEquals(SmoovSignalMonitor.Event.STANDBY, m.sample(-96, 10_000));
+        m.rearm();
+        m.sample(-96, 15_000);
+        m.sample(-96, 20_000);
+        assertEquals(SmoovSignalMonitor.Event.STANDBY, m.sample(-96, 25_000));
+    }
 }

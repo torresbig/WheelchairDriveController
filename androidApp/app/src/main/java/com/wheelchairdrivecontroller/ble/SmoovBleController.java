@@ -81,6 +81,9 @@ public class SmoovBleController {
     public interface SignalCallback {
         void onSignal(int rssi);
         void onSignalUnavailable(String reason);
+        default void onSignalTimeout() {
+            onSignalUnavailable("32-Signalmessung ohne Antwort");
+        }
     }
 
     private void completePendingWakeSpeedStep(SmoovControlUnitSession session) {
@@ -622,7 +625,14 @@ public class SmoovBleController {
             return;
         }
         writerHandler.post(() -> {
-            if (gatt != cuGatt || pendingSignal != null || timedOutSignalGatt == gatt) {
+            if (timedOutSignalGatt == gatt && gatt == cuGatt) {
+                mainHandler.post(() -> {
+                    if (gatt == cuGatt && cuConnected) callback.onSignalTimeout();
+                    else callback.onSignalUnavailable("32-Verbindung während der Signalmessung verloren");
+                });
+                return;
+            }
+            if (gatt != cuGatt || pendingSignal != null) {
                 mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung nicht verfügbar"));
                 return;
             }
@@ -638,7 +648,10 @@ public class SmoovBleController {
                 if (pendingSignal != request) return;
                 pendingSignal = null;
                 timedOutSignalGatt = gatt;
-                mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung ohne Antwort"));
+                mainHandler.post(() -> {
+                    if (gatt == cuGatt && cuConnected) callback.onSignalTimeout();
+                    else callback.onSignalUnavailable("32-Verbindung während der Signalmessung verloren");
+                });
             };
             boolean started;
             try {

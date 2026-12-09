@@ -169,7 +169,7 @@ class SmoovSignalService : Service() {
             if (recovering && !controlConnected) {
                 reconnect(now)
             }
-            if (recovering && controlConnected && !ble.isSignalSessionPending &&
+            if (recovering && controlConnected && !wakePending && !ble.isSignalSessionPending &&
                 ((probeStarted && now - probeStartedAt >= CONNECT_TIMEOUT_MS) ||
                     (!probeStarted && !ble.canStartControlEndpointProbe() &&
                         now - controlConnectedAt >= CONNECT_TIMEOUT_MS))) {
@@ -191,12 +191,19 @@ class SmoovSignalService : Service() {
                 wakeTimedOut = true
                 warn(R.string.signal_resume_failed)
             }
+            if (wakePending && ble.getControlUnitSystemMode() == 1 && !ble.isWakeConfirmationPending) {
+                finishRecovery()
+            }
             if (controlConnected) {
                 ble.readControlSignal(object : SmoovBleController.SignalCallback {
                     override fun onSignal(value: Int) {
                         if (!active || current !== this@SmoovSignalService) return
                         rssi = value
                         rssiAt = SystemClock.elapsedRealtime()
+                        if (wakePending) {
+                            advanceRecovery(rssiAt)
+                            return
+                        }
                         val event = monitor.sample(value, rssiAt)
                         when (event) {
                             SmoovSignalMonitor.Event.WARNING -> warn(R.string.signal_weak)
@@ -215,6 +222,11 @@ class SmoovSignalService : Service() {
                         rssiAt = -1
                         monitor.invalidate()
                         setStatus(getString(R.string.signal_unavailable_reason, reason))
+                    }
+
+                    override fun onSignalTimeout() {
+                        if (!active || current !== this@SmoovSignalService) return
+                        handleSignalTimeout()
                     }
                 })
             } else {
@@ -253,7 +265,15 @@ class SmoovSignalService : Service() {
             return START_NOT_STICKY
         }
         createChannels()
-        startForeground(SERVICE_ID, notification(getString(R.string.signal_running), SERVICE_CHANNEL))
+        try {
+            startForeground(SERVICE_ID, notification(getString(R.string.signal_running), SERVICE_CHANNEL))
+        } catch (e: SecurityException) {
+            fail(getString(R.string.signal_bluetooth_lost))
+            return START_NOT_STICKY
+        } catch (e: IllegalStateException) {
+            fail(getString(R.string.signal_start_failed))
+            return START_NOT_STICKY
+        }
         hadControl = ble.isControlEndpointConnected
         setStatus(R.string.signal_running)
         handler.post(tick)
@@ -297,6 +317,23 @@ class SmoovSignalService : Service() {
             standbyUnconfirmed = true
             warn(R.string.signal_standby_unconfirmed)
         }
+    }
+
+    private fun handleSignalTimeout() {
+        rssi = null
+        rssiAt = -1
+        monitor.invalidate()
+        recovering = true
+        recoveryPending = true
+        standbyUnconfirmed = true
+        probeStarted = false
+        wakePending = false
+        ble.setSignalSpeedBlocked(true)
+        warn(R.string.signal_measurement_timeout)
+        ble.disconnect()
+        hadControl = false
+        controlConnectedAt = 0
+        connectionStartedAt = 0
     }
 
     private fun advanceRecovery(now: Long) {
@@ -362,6 +399,7 @@ class SmoovSignalService : Service() {
         wakeTimedOut = false
         standbyUnconfirmed = false
         ble.setSignalSpeedBlocked(false)
+        monitor.rearm()
         connectionAttempts = 0
         connectionStartedAt = 0
         setStatus(R.string.signal_resumed)
@@ -415,7 +453,7 @@ class SmoovSignalService : Service() {
         val message = getString(id)
         setStatus(message)
         getSystemService(NotificationManager::class.java)
-            .notify(WARNING_ID, notification(message, WARNING_CHANNEL))
+            .notify(WARNING_ID, notification(status ?: message, WARNING_CHANNEL))
     }
 
     private fun fail(message: String) {
@@ -433,7 +471,8 @@ class SmoovSignalService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
-        if (active) status = getString(R.string.signal_interrupted)
+        val interrupted = active
+        if (interrupted) status = getString(R.string.signal_interrupted)
         active = false
         recoveryPending = false
         rssi = null
@@ -442,6 +481,7 @@ class SmoovSignalService : Service() {
         controller = null
         if (current === this) current = null
         stopping = false
+        if (interrupted) held?.disconnect()
         held?.setSignalSpeedBlocked(false)
         if (activityOwner?.get() == null && held != null) {
             held.disconnect()

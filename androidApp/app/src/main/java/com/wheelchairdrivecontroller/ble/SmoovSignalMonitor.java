@@ -61,6 +61,12 @@ public final class SmoovSignalMonitor {
         resetSamples();
     }
 
+    public void rearm() {
+        invalidate();
+        warned = false;
+        standbyRequested = false;
+    }
+
     public boolean hasStableRecovery() {
         return recoverySamples >= REQUIRED_SAMPLES;
     }

@@ -4,7 +4,7 @@ Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Proje
 
 Dies ist ein **Hobbyprojekt ohne finanzielle Absichten**. Es ist auch ein **Vibe-Coding-Projekt**: Änderungen können Fehler enthalten und den SMOOV beschädigen. Die Nutzung erfolgt auf eigene Verantwortung; die App ist kein Herstellerprodukt.
 
-> **Wichtiger Sicherheitshinweis vorab:** Diese App ist **nicht sicherheitszertifiziert**. Der Kurzstopp ist **kein Not-Aus**. Die Steuerung darf nur mit einem **gesicherten Antriebsrad ohne Person im Rollstuhl** getestet werden. Der Antrieb muss jederzeit über den physischen Ein-/Ausschalter und lösbare Kabelverbindungen abschaltbar sein. Siehe die Sicherheitsregeln weiter unten.
+> **Wichtiger Sicherheitshinweis vorab:** Diese App ist **nicht sicherheitszertifiziert**. Der Kurzstopp ist **kein Not-Aus**. Tests nur in der Werkstatt: Der Antrieb darf nicht am Rollstuhl montiert sein und muss auf einem gesicherten Ständer stehen. Der physische Ein-/Ausschalter und lösbare Kabelverbindungen müssen erreichbar sein. Siehe die Sicherheitsregeln weiter unten.
 
 ---
 
@@ -30,9 +30,20 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 - Der neue Trenn- und Wiederverbindungsablauf ist noch nicht am Gerät getestet; nur am gesicherten Werkstattaufbau prüfen.
 - **Rücklicht ein/aus**, **Signaltöne**, **Montageseite**, **Standby-/Abschaltzeiten**.
 - **Akku-Anzeige:** Power Unit + Control Unit (SOC), ca. einmal pro Minute im Vordergrund aufgefrischt.
+- **32-Signal:** Die experimentelle Signalüberwachung kann in den App-Einstellungen aktiviert und deaktiviert werden; das Menü zeigt den aktuellen Zustand. Bei deaktivierter Überwachung werden keine Signalwerte abgefragt. Für die Aktivierung müssen drei selbst ermittelte Grenzen eingegeben werden: Standby < Warnung < Wiederaufnahme. Es gibt keine vorkalibrierten Grenzwerte.
 - **Geschwindigkeitsanzeige** in km/h oder mph umstellbar.
 - **Fehlerstatus** des Antriebs auslesen.
 - **Fahrparameter lesen:** Unterstützungsgrad, Maximalgeschwindigkeit, Abschaltwinkel, Beschleunigung (Ramp-up), Schrittweite.
+
+### Experimentelle Signalüberwachung
+
+- Ohne vollständige gültige Grenzwerte bleibt die Überwachung aus. Gespeicherte Grenzwerte aktivieren sie nach einem Neustart nicht automatisch; die Grenzwerte müssen vorab beispielsweise mit einem separaten Bluetooth-Messwerkzeug ermittelt werden.
+- Drei aufeinanderfolgende Messungen im jeweiligen Bereich lösen die Warnung, die Standby-Anforderung oder die Wiederaufnahme aus. Messungen werden ungefähr alle fünf Sekunden angefordert; nach 20 Sekunden gelten sie als veraltet. Ungültige oder fehlende Werte zählen nicht als gutes Signal. Nach Verbindungsverlust oder einer unbeantworteten RSSI-Abfrage wird zunächst passiv verbunden; vor der Probe und vor der Freigabe der 32-Sitzung sind jeweils drei frische gute Werte erforderlich.
+- Ein Vordergrunddienst hält die Überwachung auch bei geschlossener Activity aufrecht. Android-Benachrichtigungen und der Ton müssen zugelassen sein; blockierte oder stumme Warnungen werden in der App angezeigt. Bei Bluetooth-Ausfall, Prozessende oder Force-Stop ist die Überwachung nicht gewährleistet. Nach einer Unterbrechung muss sie bewusst erneut aktiviert werden.
+- **RSSI ist weder ein Entfernungsmaß noch ein Not-Aus.** Schwankungen, Abschirmung oder ein verlorenes Standby-Paket können die Wirkung verhindern. Die Automatik kann den Antrieb bei wieder gutem Signal **auch dann einschalten, wenn Standby nie bestätigt wurde**. Angezeigte Anforderungen sind keine Erfolgsbestätigung; bereits gestartete Bluetooth-Schreibvorgänge können nicht zurückgenommen werden.
+- Manuelles Trennen oder langer Standby-Stopp beendet die Überwachung; während der signalbedingten Wiederaufnahme sperrt die App neue Geschwindigkeitsschritte. Bei fehlgeschlagener Wiederaufnahme oder unbestätigtem Zustand Gerät und Verbindung prüfen; die Verbindung kann bewusst manuell neu aufgebaut werden.
+- Eine RSSI-Abfrage beginnt nur bei leerer Write-Queue. Android kann während einer noch offenen RSSI-Abfrage weitere Schreibvorgänge ausführen; deren Zusammenspiel und das zeitkritische Polling sind insbesondere auf dem verwendeten Smartphone **noch nicht am Gerät geprüft**. Keine Reaktionszeit oder zuverlässige Warnung wird garantiert.
+- Die Signalüberwachung und ihre automatische Wiederaufnahme sind **nicht am Gerät getestet**. Grenzwerte und Warnungen ausschließlich am gesicherten Werkstattaufbau ermitteln und prüfen.
 
 ### Fahrprofil-Verwaltung (MY)
 - Aktives Fahrprofil kann nach frischem Auslesen bearbeitet werden (Unterstützung, Schrittweite, Beschleunigung, Abschaltwinkel, Soft/Sport).
@@ -68,6 +79,7 @@ Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic 
 | Paket / Klasse | Aufgabe |
 |----------------|---------|
 | `com.wheelchairdrivecontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
+| `com.wheelchairdrivecontroller.SmoovSignalService` | Experimentelle Signalüberwachung und signalbedingte Wiederverbindung im Vordergrunddienst |
 | `ble.SmoovBleController` | BLE/GATT-Controller: Verbindung zu PU (F6) und CU (32), AES-Sessions, Write-Queue, Reconnect, Pairing-State-Machine |
 | `ble.SmoovControlUnitSession` | Zustandsmaschine für die 32-Sitzung (nachgebaut aus echtem Fernbedienungs-Traffic): Init, Polling-Loop, ACKs, Timeouts, injizierte Fahrbefehle |
 | `ble.SmoovKeyStore` | Verschlüsselter Speicher (Android Keystore / `EncryptedSharedPreferences`) für MAC-Adressen, AES-Keys, CU-Adressen und Fahrprofile; frühere persönliche Daten werden beim App-Start entfernt |
@@ -151,7 +163,7 @@ Der Nutzer hat direkt am Gerät bestätigt, dass die vorhandene Fahrsteuerung wi
 - Langer Standby-Stopp funktioniert.
 - Die Geschwindigkeit wurde laut Nutzer extern im Labor passend gemessen.
 
-**Wichtig:** Der vereinfachte Einrichtungsassistent und die neue Wiederverbindungsbehandlung sind (Stand des Projekts) **noch nicht am echten Gerät getestet**. Neue Änderungen dürfen nicht als gerätebestätigt ausgegeben werden.
+**Wichtig:** Der vereinfachte Einrichtungsassistent, die neue Wiederverbindungsbehandlung und die Signalüberwachung sind **noch nicht am echten Gerät getestet**. Neue Änderungen dürfen nicht als gerätebestätigt ausgegeben werden.
 ## Sicherheit & Warnhinweise (pflichtig lesen)
 
 Die folgenden Regeln stammen aus dem Projektsicherheitsbriefing (`CLAUDE.md`) und gelten unverändert:

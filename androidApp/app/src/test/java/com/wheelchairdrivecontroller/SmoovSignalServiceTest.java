@@ -100,6 +100,18 @@ public class SmoovSignalServiceTest {
     }
 
     @Test
+    public void missingRssiResponseDisconnectsWithoutWaking() throws Exception {
+        stableSignal();
+        invoke("handleSignalTimeout");
+        verify(ble).setSignalSpeedBlocked(true);
+        verify(ble).disconnect();
+        invoke("advanceRecovery", SystemClock.elapsedRealtime());
+        verify(ble, never()).wakeControlUnit32();
+        verify(ble, never()).releaseSignalSession();
+        verify(ble, never()).startControlEndpointProbe();
+    }
+
+    @Test
     public void oldActivityCannotDetachReplacement() throws Exception {
         Object oldOwner = new Object();
         Object newOwner = new Object();
@@ -112,6 +124,19 @@ public class SmoovSignalServiceTest {
         assertTrue(owner.get() == newOwner);
         SmoovSignalService.Companion.detachActivity(newOwner);
         assertFalse(field.get(null) != null);
+    }
+
+    @Test
+    public void unexpectedServiceDestructionDisconnectsEvenWithActivityAttached() throws Exception {
+        Object owner = new Object();
+        SmoovSignalService.Companion.attachActivity(owner);
+        staticSet("controller", ble);
+        staticSet("active", true);
+        service.onDestroy();
+        verify(ble).disconnect();
+        verify(ble).setSignalSpeedBlocked(false);
+        assertFalse(SmoovSignalService.Companion.getActive());
+        SmoovSignalService.Companion.detachActivity(owner);
     }
 
     private void stableSignal() throws Exception {

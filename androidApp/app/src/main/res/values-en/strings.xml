@@ -6,9 +6,13 @@
     <string name="wizard_title">Set up SMOOV</string>
     <string name="wizard_restart">Set up SMOOV again</string>
     <string name="signal_settings">Signal monitoring</string>
+    <string name="signal_settings_on">Signal monitoring: On</string>
+    <string name="signal_settings_off">Signal monitoring: Off</string>
+    <string name="signal_disabled">Signal monitoring disabled</string>
     <string name="signal_unavailable">32 signal: unavailable</string>
     <string name="signal_value">32 signal: %1$d dBm</string>
     <string name="signal_starting">Starting signal monitoring</string>
+    <string name="signal_start_failed">Signal monitoring could not start as a foreground service.</string>
     <string name="signal_running">Signal monitoring active</string>
     <string name="signal_good">Signal sufficient again</string>
     <string name="signal_weak">Bluetooth signal weak. Check range.</string>
@@ -20,6 +24,7 @@
     <string name="signal_configuration_error">Invalid signal thresholds.</string>
     <string name="signal_reconnecting">Reconnecting after signal loss; wake is blocked.</string>
     <string name="signal_connection_timeout">Signal recovery connection was not confirmed in time.</string>
+    <string name="signal_measurement_timeout">No signal measurement response. Trying a passive reconnection.</string>
     <string name="signal_passive_connecting">Connecting to 32 without switching on.</string>
     <string name="signal_passive_failed">Passive 32 connection could not be started.</string>
     <string name="signal_resume_requested">Signal stable: resume requested, not yet confirmed.</string>
