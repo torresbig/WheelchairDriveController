@@ -2,6 +2,8 @@
 
 Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Projekts. Die App ermöglicht es, einen Alber SMOOV One Rollstuhl-Antrieb über Bluetooth Low Energy (BLE/GATT) selbst zu steuern, auszulesen und einzurichten – als Alternative zur offiziellen Hersteller-App.
 
+Dies ist ein **Hobbyprojekt ohne finanzielle Absichten**. Es ist auch ein **Vibe-Coding-Projekt**: Änderungen können Fehler enthalten und den SMOOV beschädigen. Die Nutzung erfolgt auf eigene Verantwortung; die App ist kein Herstellerprodukt.
+
 > **Wichtiger Sicherheitshinweis vorab:** Diese App ist **nicht sicherheitszertifiziert**. Der Kurzstopp ist **kein Not-Aus**. Die Steuerung darf nur mit einem **gesicherten Antriebsrad ohne Person im Rollstuhl** getestet werden. Der Antrieb muss jederzeit über den physischen Ein-/Ausschalter und lösbare Kabelverbindungen abschaltbar sein. Siehe die Sicherheitsregeln weiter unten.
 
 ---
@@ -14,9 +16,11 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 - **Suche nach der Power Unit (PU / Antrieb)** über BLE-Scan am Endpunkt `...:7D:F6` (Name `smoov_XXXXXXXX7DF6`).
 - **QR-Code des Antriebs scannen** (22-stellige UPK) → lokaler 16-Byte AES-Key wird abgeleitet, AES-Kanal zur PU aufgebaut.
 - **QR-Code der Bedieneinheit (CU / EBE) scannen** → nach einem Hinweis den Scan starten; der CU-Key wird über die bestehende PU-Verbindung an den Antrieb übertragen (SID 0x18, PID 0x10).
+- Beide QR-Codes müssen dem erwarteten 22-stelligen Format entsprechen. Wird während derselben Einrichtung zweimal derselbe Code gescannt, kann der Fernbedienungs-Scan wiederholt oder die Einrichtung neu gestartet werden. Ein formal gültiger Code eines anderen Geräts lässt sich anhand des Formats allein nicht sicher erkennen. Der Vergleich funktioniert nur, solange der erste Scan in der laufenden Einrichtung vorliegt.
 - **32-Endpunkt (Control Unit)** `...:82:32` (Name `O10CU_XXXXXXXX8232`) wird gesucht und die Dauersitzung aufgebaut (SRC=0x04, DST=0x00).
 - Geräteadressen und AES-Keys werden **verschlüsselt im Android Keystore** (`EncryptedSharedPreferences`) gespeichert.
 - Einrichtung kann jederzeit abgebrochen und erneut gestartet werden.
+- Wird die Bluetooth-Verbindung während des ersten Aufbaus mit einem Fehlerstatus abgebrochen, zeigt der Assistent den Status an. Die konkrete Ursache eines gemeldeten Verbindungsproblems ist damit nicht automatisch geklärt; der angepasste Ablauf ist noch nicht am Gerät getestet.
 
 ### Cockpit (Fahrsteuerung)
 - **Fahrprofile:** ECO, TOUR, SPORT, MY (umschaltbar, erfordert gespeicherte vollständige Fahrwerte des Zielprofils).
