@@ -1,4 +1,4 @@
-# SmoovController_app – Android-Steuerung für den Alber SMOOV One
+# WheelchairDriveController_app – Android-Steuerung für den Alber SMOOV One
 
 Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Projekts. Die App ermöglicht es, einen Alber SMOOV One Rollstuhl-Antrieb über Bluetooth Low Energy (BLE/GATT) selbst zu steuern, auszulesen und einzurichten – als Alternative zur offiziellen Hersteller-App.
 
@@ -43,7 +43,7 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 
 Das Krypto- und Framing-Konzept dieser App ist bewusst an das **m5squared / wheelchair.py**-Projekt angelehnt (siehe [`m5squared/`](https://github.com/roll2own/m5squared) im gleichen Monorepo):
 
-| Aspekt | m5squared (M25 / ECS) | SmoovController_app (SMOOV One) |
+| Aspekt | m5squared (M25 / ECS) | WheelchairDriveController_app (SMOOV One) |
 |--------|----------------------|----------------------------------|
 | **QR → AES-Key** | 22-stellige UPK, 64-Zeichen-Alphabet, 6-Bit-Encoding, erste 4 Bits verwerfen → 128-Bit AES-Key | Identisches Verfahren (`SmoovKeyDerivation`, Kommentar verweist auf `m25_qr_to_key.py`) |
 | **Verschlüsselung** | AES-128-ECB für IV, AES-128-CBC für Payload, PKCS7-Padding, zufälliges IV pro Paket | Identisch (`SmoovEncryptor`, `SmoovDecryptor`) |
@@ -52,7 +52,7 @@ Das Krypto- und Framing-Konzept dieser App ist bewusst an das **m5squared / whee
 | **Framing** | Header `0xEF` + Länge + verschlüsseltes IV + verschlüsselte Daten + CRC | Identisch |
 | **Philosophie** | "Your wheelchair, your rules" – Eigene Software statt teurer Hersteller-Fernbedienung | Eigene Android-App statt nur offizieller SMOOV-App |
 
-Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic SPP (RFCOMM, Kanal 6). Die SmoovController_app spricht den **SMOOV One** über **BLE GATT** (Transparent UART Service, Write/Notify Charakteristiken) und nutzt zusätzlich den separaten **32-Endpunkt** für die Bedieneinheits-Rolle.
+Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic SPP (RFCOMM, Kanal 6). Die WheelchairDriveController_app spricht den **SMOOV One** über **BLE GATT** (Transparent UART Service, Write/Notify Charakteristiken) und nutzt zusätzlich den separaten **32-Endpunkt** für die Bedieneinheits-Rolle.
 
 
 ---
@@ -61,7 +61,7 @@ Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic 
 
 | Paket / Klasse | Aufgabe |
 |----------------|---------|
-| `com.torres.smoovcontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
+| `com.wheelchairdrivecontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
 | `ble.SmoovBleController` | BLE/GATT-Controller: Verbindung zu PU (F6) und CU (32), AES-Sessions, Write-Queue, Reconnect, Pairing-State-Machine |
 | `ble.SmoovControlUnitSession` | Zustandsmaschine für die 32-Sitzung (nachgebaut aus echtem Fernbedienungs-Traffic): Init, Polling-Loop, ACKs, Timeouts, injizierte Fahrbefehle |
 | `ble.SmoovKeyStore` | Verschlüsselter Speicher (Android Keystore / `EncryptedSharedPreferences`) für MAC-Adressen, AES-Keys, CU-Adressen, Fahrprofile, persönliche Daten |
@@ -80,6 +80,72 @@ Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic 
 
 ---
 
+---
+
+## Entwicklung & Reverse-Engineering: Vorgehen und Probleme
+
+Dieser Abschnitt dokumentiert, wie die App entstanden ist, welche Aufnahmen analysiert wurden und welche offenen Fragen und Probleme bestehen. Er ist keine Anleitung zum Nachbauen und enthält keine Gerätegeheimnisse.
+
+### 1. Mitschnitt mit Wireshark und Sniffer-Dongle
+
+Der Analyse-Schritt basierte auf Funkmitschnitten, die mit einem **nRF-Sniffer-Dongle** über **Wireshark** aufgezeichnet wurden. Die Captures liegen (privat, nicht im öffentlichen Repo) unter `data/wireshartk/` als PCAPNG-Dateien.
+
+Erfasste Szenarien (Auswahl, Dateinamen laut Mapping):
+
+| Aufnahme | Zweck | Ergebnis |
+|----------|-------|----------|
+| `smoov_richtige_pairingpcapng.pcapng` | Pairing-Ablauf | 650 AES-SPP-Frames, inkl. Probe-Read und anschließendem Polling |
+| `1311smoov_neukopplung_mit fernbedinenung und gas geben.pcapng` | Fernbedienung + Gas | 94 AES-SPP-Frames, inkl. Initialisierung, Polling, E2 |
+| `smoov_komplett_10xgas_1xstop.pcapng` | Bedienablauf | 8 AES-SPP-Frames, nur Polling/Status, Fahrbefehle nicht belegt |
+| `smoov_neu_mit warten.pcapng` | Fernbedienung mit Wartephasen | 300 AES-SPP-Frames, E2, F2, Polling sichtbar |
+| `smoov_nur_geräte_dann_fernbedienung.pcapng` | Geräte + Fernbedienung | Nur Advertising, keine Datenverbindung rekonstruiert |
+| `smoov_nur_geräte_dann_fernbedienung_neu.pcapng` | Fernbedienung | 120 AES-SPP-Frames, inkl. Polling und F2 |
+| `smoov_verbunden mit fernbedienung und fahr kommando.pcapng` | Fernbedienung + Fahrkommando | 47 AES-SPP-Frames, inkl. zweier E2 und einem F2 |
+| `smoov_w_6up_w_6down_w_stop_w_1up_w_stop_w_longStop.pcapng` | Markierter Fernbedienungsablauf | 1603 AES-SPP-Frames, 13 E2, 8 F2 |
+| `nur_lange_aus_um_16_51_30.pcapng` | Einschalten + ausschalten | 157 CRC-gültige Frames, zwei F2-Writes, STANDBY, Link-Ende |
+| `stop_gas_stop_stopLong_einschalten_stopLong.pcapng` | Kurzstopp, Gas, Langstopp, Wiederverbindung | 840 CRC-gültige Frames auf zwei Verbindungen |
+| `btsnoop_hci.log` | Handy/App ↔ SMOOV (HCI, RFCOMM/SPP) | 1576 AES-SPP-Frames |
+
+### 2. Analysekette (Schritt für Schritt)
+
+Die von den Captures bis zur fertigen App durchlaufenen Schritte waren:
+
+1. **Aufzeichnung:** Funkverkehr zwischen Smartphone/App, Power Unit (F6) und Bedieneinheit (32) mit nRF-Sniffer-Dongle in Wireshark aufgezeichnet.
+2. **ATT-Rekonstruktion:** Ein **nRF-Reassembler** (aus einer früheren Projektauswertung wiederverwendet) rekonstruiert ATT-Pakete aus den aufgezeichneten Funkdaten, verwirft Wiederholungen und prüft CRC, Padding und Header. Dabei wurden unter anderem die 300 Frames aus der Historie reproduziert.
+3. **Entstuffung:** Byte-Stuffing (`0xEF` → `0xEF 0xEF`) wird rückgängig gemacht, um den Roh-Frame zu erhalten.
+4. **CRC-Prüfung:** CRC-16 (Polynom `0x8005`, Init `0xFFFF`) wird über den destufften Frame berechnet und mit dem empfangenen CRC abgeglichen. Nur CRC-gültige Frames werden weiterverwendet.
+5. **Entschlüsselung:** AES-128-ECB für den IV, dann AES-128-CBC für die Payload mit zufälligem IV pro Paket und PKCS7-Padding-Entfernung. Der Schlüssel wird aus dem 22-stelligen QR-UPK abgeleitet (analog m5squared / `m25_qr_to_key.py`).
+6. **SPP-Parsing:** Aus den entschlüsselten Daten werden die SPP-Felder ausgelesen: Proto-ID, Telegram-ID, Source, Dest, Service-ID (SID), Parameter-ID (PID) und Payload.
+7. **Protokoll-Mapping:** Die beobachteten SID/PID-Kombinationen und deren Semantik wurden der dekompilierten Original-App (`apk_analysis/jadx_out/`) gegenübergestellt und in `SmoovProtocol.java` und `SmoovPacketBuilder.java` nachgebaut.
+8. **App-Implementierung:** BLE/GATT-Stack (`SmoovBleController`), 32-Sitzungs-Maschine (`SmoovControlUnitSession`), Verschlüsselungslayer (`SmoovEncryptor`/`SmoovDecryptor`) und UI (`MainActivity`) wurden auf Basis der reverse-engineerten Paketstruktur implementiert.
+
+
+### 3. Aufgetretene Probleme und offene Fragen
+
+Während der Analyse und Implementierung traten folgende Schwierigkeiten auf, die für das Verständnis des aktuellen Standes wichtig sind:
+
+- **Wireshark erkennt nicht alle ATT-Daten.** In mehreren Aufnahmen werden nicht alle ATT-Datenpakete erkannt. Die erneute nRF-Rekonstruktion findet dort weitere Pakete, kann aber Lücken nicht vollständig schließen.
+- **Zwei Aufnahmen liefern keine rekonstruierten ATT-Daten.** Das beweist nicht, dass sie keinen Funkverkehr enthalten, aber sie konnten nicht ausgewertet werden.
+- **Zählabweichungen.** Die Anzahl rekonstruierter Frames weicht manchmal von der historischen Zählung ab (z. B. 47 Frames vs. 45 CRC-gültige Frames in einer Aufnahme). Die Ursache blieb offen.
+- **Keine unabhängige End-to-End-Krypto-Validierung.** CRC-Routine und Entschlüsselung teilen sich dieselben lokalen Hilfen; sie sind daher keine unabhängige kryptografische Validierung der beobachteten Wirkung.
+- **F2-Feldbedeutung ungeklärt.** Der 3-Byte-Payload des Stopp-/Standby-Kommandos (SID 0x01, PID 0xF2, Varianten A/B) wurde nur auf Gleichheit verglichen, nicht ausgegeben. Welches Byte welche Tastenkante darstellt oder ob F2 allein den Standby verursacht, ist nicht bewiesen.
+- **Kein separater STANDBY-Write rekonstruiert.** In den Captures wurde nur ein `01/10`-Moduswrite (ON bei Initialisierung) gefunden, kein separater STANDBY-Write. Das spricht gegen eine nachgewiesene Standby-Abschlussfolge im Mitschnitt, beweist aber nicht das Gegenteil.
+- **Timing-Probleme.** Der kurze A,A,B-Pfad der App verwendet 25 ms ACK-Abstand, die normale Session-Pause beträgt 300 ms. Ob ein kürzerer Abstand die Ursache beobachteter Fehler ist, bleibt offen.
+- **LED-Null-Wert belegt keinen Standby allein.** Ein Null-Wert in der LED-Antwort belegt für sich genommen keinen Standby-Zustand.
+- **Fehlerstatus nach Trennung.** Ein einzelner Fehlerread rund 143 ms nach Trennung lieferte B0; ein späterer Fehlerstatus fehlt. Der spätere Zustand nach manueller 32-Trennung ist ungeklärt.
+- **Gerätegeheimnisse bleiben privat.** Echte MAC-Adressen, QR-Inhalte, Schlüssel und Klartext-Nutzdaten wurden nie ausgegeben und bleiben außerhalb dieses Repositories.
+
+### 4. Gerätetest und Bestätigung
+
+Der Nutzer hat direkt am Gerät bestätigt, dass die vorhandene Fahrsteuerung wie gewünscht funktioniert:
+
+- Jeder betätigte Befehl funktioniert wie gewünscht.
+- Kurzstopp hält das Rad ohne Standby an.
+- Schnelles Tippen und langes Halten von Plus/Minus funktionieren.
+- Langer Standby-Stopp funktioniert.
+- Die Geschwindigkeit wurde laut Nutzer extern im Labor passend gemessen.
+
+**Wichtig:** Der vereinfachte Einrichtungsassistent und die neue Wiederverbindungsbehandlung sind (Stand des Projekts) **noch nicht am echten Gerät getestet**. Neue Änderungen dürfen nicht als gerätebestätigt ausgegeben werden.
 ## Sicherheit & Warnhinweise (pflichtig lesen)
 
 Die folgenden Regeln stammen aus dem Projektsicherheitsbriefing (`CLAUDE.md`) und gelten unverändert:
@@ -102,13 +168,13 @@ Die folgenden Regeln stammen aus dem Projektsicherheitsbriefing (`CLAUDE.md`) un
 
 ## Build & Test
 
-Das Projekt wird aus dem Unterverzeichnis `SmoovController_app/` gebaut.
+Das Projekt wird aus dem Unterverzeichnis `WheelchairDriveController_app/` gebaut.
 
-1. **Projekt öffnen:** `SmoovController_app/` als bestehendes Projekt in Android Studio öffnen und Gradle-Sync abwarten.
+1. **Projekt öffnen:** `WheelchairDriveController_app/` als bestehendes Projekt in Android Studio öffnen und Gradle-Sync abwarten.
 2. **`local.properties`:** Falls eine kopierte `local.properties` mit einem SDK-Pfad von einem anderen Rechner vorhanden ist, diese löschen und den lokalen Android SDK in Android Studio konfigurieren (die Datei ist maschinengebunden und wird durch `.gitignore` ausgeschlossen).
 3. **Build & Tests:**
    ```sh
-   cd SmoovController_app
+   cd WheelchairDriveController_app
    ./gradlew :app:testDebugUnitTest :app:assembleDebug
    ```
 4. **APK installieren:** Die gebaute Debug-APK liegt unter `app/build/outputs/apk/debug/`.
@@ -124,7 +190,7 @@ Das Projekt wird aus dem Unterverzeichnis `SmoovController_app/` gebaut.
 ## Projektstruktur
 
 ```
-SmoovController_app/
+WheelchairDriveController_app/
 ├── app/
 │   ├── src/main/
 │   │   ├── java/com/torres/smoovcontroller/
@@ -165,7 +231,7 @@ Gemäß `.gitignore` und Sicherheitsbriefing sind folgende Dateien/Verzeichnisse
 - `local.properties` – maschinengebundener SDK-Pfad
 - `.venv*/`, `qr_to_key.py`, `extract_f2*.py`, `/proto/`, `/src/` – lokale Analyse-Hilfen
 
-Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt von `SmoovController_app/` (ohne `build/`, `.gradle/`, `local.properties`).
+Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt von `WheelchairDriveController_app/` (ohne `build/`, `.gradle/`, `local.properties`).
 
 ## Verwandte Dokumente (im Monorepo, nicht öffentlich)
 
