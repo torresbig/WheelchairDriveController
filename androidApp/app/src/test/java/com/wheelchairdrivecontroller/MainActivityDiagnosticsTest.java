@@ -75,6 +75,7 @@ public class MainActivityDiagnosticsTest {
         assertTrue(activity.findViewById(R.id.btnSignalMonitor).performClick());
         AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
         assertTrue(dialog.isShowing());
+        shadowOf(Looper.getMainLooper()).idle();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
         assertTrue(dialog.isShowing());
         assertTrue(!SmoovSignalService.Companion.getActive());
@@ -169,6 +170,7 @@ public class MainActivityDiagnosticsTest {
         try {
             activity.findViewById(R.id.btnSignalMonitor).performClick();
             AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+            shadowOf(Looper.getMainLooper()).idle();
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             assertTrue(String.valueOf(org.robolectric.shadows.ShadowToast.getTextOfLatestToast()),
                     SmoovSignalService.Companion.getActive());
