@@ -883,7 +883,15 @@ public class MainActivityDiagnosticsTest {
         SmoovBleController original = (SmoovBleController) controllerField.get(activity);
         SmoovBleController controller = mock(SmoovBleController.class);
         when(controller.setControlEndpointAddress(anyString())).thenReturn(true);
+        when(controller.canSwitchToControlEndpoint()).thenReturn(true);
+        when(controller.hasControlEndpointAddress()).thenReturn(true);
+        when(controller.startControlEndpointSession()).thenReturn(true);
         controllerField.set(activity, controller);
+        for (String name : new String[] {"foreground", "pinUnlocked", "autoControlRequested"}) {
+            Field flag = MainActivity.class.getDeclaredField(name);
+            flag.setAccessible(true);
+            flag.setBoolean(activity, true);
+        }
         Field target = MainActivity.class.getDeclaredField("discoveryTarget");
         target.setAccessible(true);
         Object control = java.util.Arrays.stream(target.getType().getEnumConstants())
@@ -897,6 +905,7 @@ public class MainActivityDiagnosticsTest {
         verify(controller, never()).setControlEndpointAddress(anyString());
         finish.invoke(activity);
         verify(controller).setControlEndpointAddress("02:00:00:00:00:01");
+        verify(controller).startControlEndpointSession();
         clearInvocations(controller);
         Field devices = MainActivity.class.getDeclaredField("foundDevices");
         devices.setAccessible(true);
@@ -906,6 +915,7 @@ public class MainActivityDiagnosticsTest {
         add.invoke(activity, control, "02:00:00:00:00:02", "O10CU_second");
         finish.invoke(activity);
         verify(controller, never()).setControlEndpointAddress(anyString());
+        verify(controller, never()).startControlEndpointSession();
         AlertDialog choices = (AlertDialog) ShadowDialog.getLatestDialog();
         assertEquals(2, choices.getListView().getCount());
         assertTrue(!choices.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled());
@@ -1081,6 +1091,9 @@ public class MainActivityDiagnosticsTest {
     public void speedButtonsSupportTapsHoldAndReleaseInBothDirections() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
+        if (activity.findViewById(R.id.setupWizard).getVisibility() == View.VISIBLE) {
+            activity.findViewById(R.id.wizardCancel).performClick();
+        }
         Field controllerField = MainActivity.class.getDeclaredField("controller");
         controllerField.setAccessible(true);
         SmoovBleController original = (SmoovBleController) controllerField.get(activity);
@@ -1134,6 +1147,18 @@ public class MainActivityDiagnosticsTest {
         activity.onWindowFocusChanged(false);
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
         verify(controller, times(1)).stepSpeed32(1, false, true);
+        clearInvocations(controller);
+        now = android.os.SystemClock.uptimeMillis();
+        down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 1, 1, 0);
+        button.dispatchTouchEvent(down);
+        down.recycle();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(525));
+        verify(controller, times(1)).stepSpeed32(1, false, true);
+        ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation))
+                .setSelectedItemId(R.id.navSettings);
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(500));
+        verify(controller, times(1)).stepSpeed32(1, false, true);
+        verify(controller, atLeast(1)).cancelQueuedSpeedSteps(true);
         controllerField.set(activity, original);
         lifecycle.destroy();
     }
@@ -1208,6 +1233,33 @@ public class MainActivityDiagnosticsTest {
         assertEquals(R.id.navControl, navigation.getSelectedItemId());
         assertEquals(View.VISIBLE, activity.findViewById(R.id.setupWizard).getVisibility());
         assertEquals(View.GONE, activity.findViewById(R.id.mainScroll).getVisibility());
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void controlDiscoveryOutsideSetupOpensConnectionTab() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        activity.findViewById(R.id.wizardCancel).performClick();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.canSwitchToControlEndpoint()).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, false);
+        Field target = MainActivity.class.getDeclaredField("discoveryTarget");
+        target.setAccessible(true);
+        Object control = target.getType().getEnumConstants()[1];
+        Method search = MainActivity.class.getDeclaredMethod("requestDiscovery", target.getType());
+        search.setAccessible(true);
+        search.invoke(activity, control);
+        assertEquals(R.id.navConnection,
+                ((BottomNavigationView) activity.findViewById(R.id.bottomNavigation)).getSelectedItemId());
+        assertEquals(View.VISIBLE, activity.findViewById(R.id.connectionGroup).getVisibility());
+        controllerField.set(activity, original);
         lifecycle.destroy();
     }
 

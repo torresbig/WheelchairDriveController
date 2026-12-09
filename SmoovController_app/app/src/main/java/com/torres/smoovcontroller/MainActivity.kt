@@ -794,10 +794,7 @@ class MainActivity : AppCompatActivity() {
                 if (!powerConnected && discoveryTarget == DiscoveryTarget.CONTROL_UNIT) {
                     stopDiscoveryScan()
                     discoveryTarget = null
-                    discoveryDialog?.dismiss()
-                    discoveryDialog = null
-                    discoveryLabels = null
-                    discoverySelectionPending = false
+                    clearDiscoverySelection()
                 }
                 if (autoConnectRequested && ((hadPowerConnection && !powerConnected) ||
                     (hadControlConnection && !controlConnected && autoControlRequested))) {
@@ -1364,8 +1361,9 @@ class MainActivity : AppCompatActivity() {
         }
         stopDiscoveryScan()
         discoveryTarget = target
-        findViewById<View>(R.id.cockpit).visibility = View.GONE
-        if (setupStep == null) findViewById<View>(R.id.mainScroll).visibility = View.VISIBLE
+        if (setupStep == null) {
+            findViewById<BottomNavigationView>(R.id.bottomNavigation).selectedItemId = R.id.navConnection
+        }
         if (!hasBluetoothPermissions()) checkPermissions() else if (foreground) startDiscovery()
     }
 
@@ -1379,7 +1377,9 @@ class MainActivity : AppCompatActivity() {
             null
         }
         if (scanner == null) {
+            setupDiagnostic("Suche konnte nicht gestartet werden: Bluetooth nicht verfügbar")
             discoveryTarget = null
+            clearDiscoverySelection()
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_unavailable)
             showSetupSearchError(getString(R.string.bluetooth_unavailable))
             return
@@ -1404,6 +1404,7 @@ class MainActivity : AppCompatActivity() {
                             setupDiagnostic("Suchergebnis nicht lesbar: Bluetooth-Berechtigung fehlt")
                             stopDiscoveryScan()
                             discoveryTarget = null
+                            clearDiscoverySelection()
                             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_revoked)
                             showSetupSearchError(getString(R.string.bluetooth_permission_revoked))
                         }
@@ -1417,6 +1418,7 @@ class MainActivity : AppCompatActivity() {
                         setupDiagnostic("Suche fehlgeschlagen: ${target.name}, Code $errorCode")
                         stopDiscoveryScan()
                         discoveryTarget = null
+                        clearDiscoverySelection()
                         findViewById<TextView>(R.id.tvWorkflow).text = getString(R.string.bluetooth_scan_error, errorCode)
                         showSetupSearchError(getString(R.string.bluetooth_scan_error, errorCode))
                     }
@@ -1435,12 +1437,14 @@ class MainActivity : AppCompatActivity() {
             setupDiagnostic("Suche konnte nicht gestartet werden: Bluetooth-Berechtigung fehlt")
             activeScan = null
             discoveryTarget = null
+            clearDiscoverySelection()
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_search)
             showSetupSearchError(getString(R.string.bluetooth_permission_search))
         } catch (e: IllegalStateException) {
             setupDiagnostic("Suche konnte nicht gestartet werden: Bluetooth nicht verfügbar")
             activeScan = null
             discoveryTarget = null
+            clearDiscoverySelection()
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_scan_unavailable)
             showSetupSearchError(getString(R.string.bluetooth_scan_unavailable))
         }
@@ -1454,9 +1458,17 @@ class MainActivity : AppCompatActivity() {
             val adapter = (getSystemService(BLUETOOTH_SERVICE) as BluetoothManager).adapter
             adapter?.bluetoothLeScanner?.stopScan(scan)
         } catch (e: SecurityException) {
+            setupDiagnostic("Suche konnte nicht beendet werden: Bluetooth-Berechtigung fehlt")
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_revoked)
         }
         renderSetupWizard()
+    }
+
+    private fun clearDiscoverySelection() {
+        discoveryDialog?.dismiss()
+        discoveryDialog = null
+        discoveryLabels = null
+        discoverySelectionPending = false
     }
 
     private fun finishDiscovery() {
@@ -1591,10 +1603,7 @@ class MainActivity : AppCompatActivity() {
         automaticQrPending = false
         stopDiscoveryScan()
         discoveryTarget = null
-        discoverySelectionPending = false
-        discoveryDialog?.dismiss()
-        discoveryDialog = null
-        discoveryLabels = null
+        clearDiscoverySelection()
         findViewById<View>(R.id.setupWizard).visibility = View.GONE
         findViewById<View>(R.id.cockpit).visibility = View.VISIBLE
         findViewById<View>(R.id.mainScroll).visibility = View.GONE
@@ -1964,6 +1973,7 @@ class MainActivity : AppCompatActivity() {
         reconnectHandler.removeCallbacks(reconnect)
         reconnectHandler.removeCallbacks(connectionWatchdog)
         stopDiscoveryScan()
+        clearDiscoverySelection()
         controller.disconnect()
         controller.keyStore.lock()
     }
