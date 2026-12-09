@@ -23,6 +23,11 @@ HISTORY.md
 MITSCHNITT_MAPPING.md
 CLAUDE.md*
 data/
+!/data/
+/data/*
+!/data/newDesign/
+/data/newDesign/*
+!/data/newDesign/steuerung.jpeg
 apk_analysis/
 out/
 .vscode/

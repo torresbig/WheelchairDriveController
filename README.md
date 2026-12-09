@@ -46,6 +46,12 @@ The setup assistant checks the expected QR-code format. A correctly formatted co
 
 The developer reports that the app's functions have been tested and confirmed on the actual device, except for connection quality: no signal values have yet appeared in the app.
 
+#### Planned design
+
+This image is a first draft of the planned control screen, not the current app design.
+
+![First draft of the planned control screen](data/newDesign/steuerung.jpeg)
+
 ### Drive profile management
 
 - Read and edit the active profile after retrieving its current values.
