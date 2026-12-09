@@ -6,7 +6,7 @@ Dies ist ein **Hobbyprojekt ohne finanzielle Absichten**. Es ist auch ein **Vibe
 
 Die Idee ist einstanden, da meine Hardware-Fernbedieung des Smoovs defekt war und eine neue um die 500 Euro gekostet hätte. Das wollte ich nicht und hab die Steuerung über das Handy in Angriff genommen. 
 
-## geplante Features 
+## geplante Features / Funktionen
 - optimierung der aktuellen App
 - Sprachsteuerung übers Handy
 - Steuerung über M5Stack Dial (ESP32-S3)
