@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.torres.smoovcontroller"
+    namespace = "com.wheelchairdrivecontroller"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.torres.smoovcontroller"
+        applicationId = "com.wheelchairdrivecontroller"
         minSdk = 23
         targetSdk = 34
         versionCode = 1

@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "SmoovController"
+rootProject.name = "WheelchairDriveController"
 include(":app")

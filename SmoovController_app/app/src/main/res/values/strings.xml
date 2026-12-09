@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">SmoovController</string>
+    <string name="app_name">WheelchairDriveController</string>
     <string name="nav_control">Steuerung</string>
     <string name="nav_settings">Einstellungen</string>
     <string name="nav_connection">Verbindung</string>

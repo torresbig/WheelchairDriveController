@@ -1,4 +1,4 @@
-# SmoovController_app – Android-Steuerung für den Alber SMOOV One
+# WheelchairDriveController_app – Android-Steuerung für den Alber SMOOV One
 
 Dies ist der Android-Studio-App-Teil des privaten **SMOOV One Controller**-Projekts. Die App ermöglicht es, einen Alber SMOOV One Rollstuhl-Antrieb über Bluetooth Low Energy (BLE/GATT) selbst zu steuern, auszulesen und einzurichten – als Alternative zur offiziellen Hersteller-App.
 
@@ -43,7 +43,7 @@ Die App stellt eine eigene BLE-Verbindung zum SMOOV One her und übernimmt dabei
 
 Das Krypto- und Framing-Konzept dieser App ist bewusst an das **m5squared / wheelchair.py**-Projekt angelehnt (siehe [`m5squared/`](https://github.com/roll2own/m5squared) im gleichen Monorepo):
 
-| Aspekt | m5squared (M25 / ECS) | SmoovController_app (SMOOV One) |
+| Aspekt | m5squared (M25 / ECS) | WheelchairDriveController_app (SMOOV One) |
 |--------|----------------------|----------------------------------|
 | **QR → AES-Key** | 22-stellige UPK, 64-Zeichen-Alphabet, 6-Bit-Encoding, erste 4 Bits verwerfen → 128-Bit AES-Key | Identisches Verfahren (`SmoovKeyDerivation`, Kommentar verweist auf `m25_qr_to_key.py`) |
 | **Verschlüsselung** | AES-128-ECB für IV, AES-128-CBC für Payload, PKCS7-Padding, zufälliges IV pro Paket | Identisch (`SmoovEncryptor`, `SmoovDecryptor`) |
@@ -52,7 +52,7 @@ Das Krypto- und Framing-Konzept dieser App ist bewusst an das **m5squared / whee
 | **Framing** | Header `0xEF` + Länge + verschlüsseltes IV + verschlüsselte Daten + CRC | Identisch |
 | **Philosophie** | "Your wheelchair, your rules" – Eigene Software statt teurer Hersteller-Fernbedienung | Eigene Android-App statt nur offizieller SMOOV-App |
 
-Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic SPP (RFCOMM, Kanal 6). Die SmoovController_app spricht den **SMOOV One** über **BLE GATT** (Transparent UART Service, Write/Notify Charakteristiken) und nutzt zusätzlich den separaten **32-Endpunkt** für die Bedieneinheits-Rolle.
+Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic SPP (RFCOMM, Kanal 6). Die WheelchairDriveController_app spricht den **SMOOV One** über **BLE GATT** (Transparent UART Service, Write/Notify Charakteristiken) und nutzt zusätzlich den separaten **32-Endpunkt** für die Bedieneinheits-Rolle.
 
 
 ---
@@ -61,7 +61,7 @@ Der Unterschied: m5squared spricht die **e-motion M25** über Bluetooth Classic 
 
 | Paket / Klasse | Aufgabe |
 |----------------|---------|
-| `com.torres.smoovcontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
+| `com.wheelchairdrivecontroller.MainActivity` | Haupt-Activity, Setup-Wizard, Cockpit, Einstellungen, Verbindung, Diagnose |
 | `ble.SmoovBleController` | BLE/GATT-Controller: Verbindung zu PU (F6) und CU (32), AES-Sessions, Write-Queue, Reconnect, Pairing-State-Machine |
 | `ble.SmoovControlUnitSession` | Zustandsmaschine für die 32-Sitzung (nachgebaut aus echtem Fernbedienungs-Traffic): Init, Polling-Loop, ACKs, Timeouts, injizierte Fahrbefehle |
 | `ble.SmoovKeyStore` | Verschlüsselter Speicher (Android Keystore / `EncryptedSharedPreferences`) für MAC-Adressen, AES-Keys, CU-Adressen, Fahrprofile, persönliche Daten |
@@ -168,13 +168,13 @@ Die folgenden Regeln stammen aus dem Projektsicherheitsbriefing (`CLAUDE.md`) un
 
 ## Build & Test
 
-Das Projekt wird aus dem Unterverzeichnis `SmoovController_app/` gebaut.
+Das Projekt wird aus dem Unterverzeichnis `WheelchairDriveController_app/` gebaut.
 
-1. **Projekt öffnen:** `SmoovController_app/` als bestehendes Projekt in Android Studio öffnen und Gradle-Sync abwarten.
+1. **Projekt öffnen:** `WheelchairDriveController_app/` als bestehendes Projekt in Android Studio öffnen und Gradle-Sync abwarten.
 2. **`local.properties`:** Falls eine kopierte `local.properties` mit einem SDK-Pfad von einem anderen Rechner vorhanden ist, diese löschen und den lokalen Android SDK in Android Studio konfigurieren (die Datei ist maschinengebunden und wird durch `.gitignore` ausgeschlossen).
 3. **Build & Tests:**
    ```sh
-   cd SmoovController_app
+   cd WheelchairDriveController_app
    ./gradlew :app:testDebugUnitTest :app:assembleDebug
    ```
 4. **APK installieren:** Die gebaute Debug-APK liegt unter `app/build/outputs/apk/debug/`.
@@ -190,7 +190,7 @@ Das Projekt wird aus dem Unterverzeichnis `SmoovController_app/` gebaut.
 ## Projektstruktur
 
 ```
-SmoovController_app/
+WheelchairDriveController_app/
 ├── app/
 │   ├── src/main/
 │   │   ├── java/com/torres/smoovcontroller/
@@ -231,7 +231,7 @@ Gemäß `.gitignore` und Sicherheitsbriefing sind folgende Dateien/Verzeichnisse
 - `local.properties` – maschinengebundener SDK-Pfad
 - `.venv*/`, `qr_to_key.py`, `extract_f2*.py`, `/proto/`, `/src/` – lokale Analyse-Hilfen
 
-Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt von `SmoovController_app/` (ohne `build/`, `.gradle/`, `local.properties`).
+Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt von `WheelchairDriveController_app/` (ohne `build/`, `.gradle/`, `local.properties`).
 
 ## Verwandte Dokumente (im Monorepo, nicht öffentlich)
 
