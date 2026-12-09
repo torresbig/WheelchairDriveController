@@ -822,6 +822,84 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
+    public void selectingDiscoveredDriveStartsSetupConnectionAndOpensDriveQr() throws Exception {
+        shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).grantPermissions(
+                android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
+                android.Manifest.permission.CAMERA);
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.getKeyStore()).thenReturn(mock(SmoovKeyStore.class));
+        when(controller.getConnectionState()).thenReturn(SmoovBleController.ConnectionState.DISCONNECTED);
+        when(controller.connectPowerUnitForSetup(anyString())).thenReturn(true);
+        controllerField.set(activity, controller);
+        Field unlocked = MainActivity.class.getDeclaredField("pinUnlocked");
+        unlocked.setAccessible(true);
+        unlocked.setBoolean(activity, true);
+        Field freshSetup = MainActivity.class.getDeclaredField("freshSetup");
+        freshSetup.setAccessible(true);
+        freshSetup.setBoolean(activity, true);
+        Field foreground = MainActivity.class.getDeclaredField("foreground");
+        foreground.setAccessible(true);
+        foreground.setBoolean(activity, true);
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        step.set(activity, java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("SEARCH_POWER")).findFirst().get());
+        Field launcherField = MainActivity.class.getDeclaredField("qrScanLauncher");
+        launcherField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions> launcher =
+                mock(androidx.activity.result.ActivityResultLauncher.class);
+        launcherField.set(activity, launcher);
+        Field target = MainActivity.class.getDeclaredField("discoveryTarget");
+        target.setAccessible(true);
+        Object power = target.getType().getEnumConstants()[0];
+        target.set(activity, power);
+        Method add = MainActivity.class.getDeclaredMethod("addDiscoveredDevice",
+                target.getType(), String.class, String.class);
+        add.setAccessible(true);
+        String address = "02:00:00:00:00:01";
+        add.invoke(activity, power, address, "smoov_test");
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller).connectPowerUnitForSetup(address);
+        assertEquals("WAIT_POWER", step.get(activity).toString());
+
+        when(controller.canScanPowerUnitQrCode()).thenReturn(true);
+        Field callback = MainActivity.class.getDeclaredField("callback");
+        callback.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callback.get(activity)).onWorkflowStatus("GATT bereit");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertEquals("POWER_QR", step.get(activity).toString());
+        verify(launcher).launch(org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void powerConnectionErrorIsVisibleInSetupWizard() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        step.set(activity, java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("WAIT_POWER")).findFirst().get());
+        Field callback = MainActivity.class.getDeclaredField("callback");
+        callback.setAccessible(true);
+        ((SmoovBleController.StatusCallback) callback.get(activity)).onError("Bluetooth-Status 133");
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(((TextView) activity.findViewById(R.id.wizardMessage))
+                .getText().toString().contains("Bluetooth-Status 133"));
+        assertEquals("SEARCH_POWER", step.get(activity).toString());
+        lifecycle.destroy();
+    }
+
+    @Test
     public void discoverySeparatesPowerAndControlAdvertisements() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
@@ -901,6 +979,60 @@ public class MainActivityDiagnosticsTest {
         update.invoke(activity);
         verify(controller, never()).pairControlUnitQrCode(anyString());
 
+        controllerField.set(activity, original);
+        lifecycle.destroy();
+    }
+
+    @Test
+    public void duplicateControlQrOffersRescanOrSetupRestart() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        controllerField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        String code = "AAAAAAAAAAAAAAAAAAAAAA";
+        when(controller.isSamePowerUnitQrCode(code)).thenReturn(true);
+        when(controller.canScanControlUnitQrCode()).thenReturn(true);
+        Field step = MainActivity.class.getDeclaredField("setupStep");
+        step.setAccessible(true);
+        step.set(activity, java.util.Arrays.stream(step.getType().getEnumConstants())
+                .filter(value -> value.toString().equals("CONTROL_QR")).findFirst().get());
+        Field launcherField = MainActivity.class.getDeclaredField("qrScanLauncher");
+        launcherField.setAccessible(true);
+        @SuppressWarnings("unchecked")
+        androidx.activity.result.ActivityResultLauncher<com.journeyapps.barcodescanner.ScanOptions> launcher =
+                mock(androidx.activity.result.ActivityResultLauncher.class);
+        launcherField.set(activity, launcher);
+        shadowOf(org.robolectric.RuntimeEnvironment.getApplication())
+                .grantPermissions(android.Manifest.permission.CAMERA);
+        activity.findViewById(R.id.btnPairControlUnit).setEnabled(true);
+        Method handle = MainActivity.class.getDeclaredMethod("handleControlQrCode", String.class);
+        handle.setAccessible(true);
+
+        handle.invoke(activity, "~~~~~~~~~~~~~~~~~~~~~~");
+        verify(controller, never()).pairControlUnitQrCode(anyString());
+        assertEquals(activity.getString(R.string.control_qr_invalid),
+                ((TextView) activity.findViewById(R.id.wizardMessage)).getText().toString());
+        handle.invoke(activity, code);
+        verify(controller).isSamePowerUnitQrCode(code);
+        AlertDialog dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        assertTrue(((TextView) dialog.findViewById(android.R.id.message)).getText().toString()
+                .contains(activity.getString(R.string.duplicate_qr_message)));
+        activity.findViewById(R.id.btnPairControlUnit).setEnabled(true);
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller, atLeast(1)).canScanControlUnitQrCode();
+        verify(launcher).launch(org.mockito.ArgumentMatchers.any(com.journeyapps.barcodescanner.ScanOptions.class));
+        verify(controller, never()).pairControlUnitQrCode(anyString());
+
+        handle.invoke(activity, code);
+        dialog = (AlertDialog) ShadowDialog.getLatestDialog();
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        verify(controller).disconnect();
+        assertEquals("SEARCH_POWER", step.get(activity).toString());
         controllerField.set(activity, original);
         lifecycle.destroy();
     }

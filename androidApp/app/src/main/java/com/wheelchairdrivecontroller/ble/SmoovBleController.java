@@ -24,6 +24,9 @@ import com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation;
 import com.wheelchairdrivecontroller.crypto.SmoovPacketBuilder;
 import com.wheelchairdrivecontroller.crypto.SmoovProtocol;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
@@ -73,6 +76,11 @@ public class SmoovBleController {
         default void onTailLightStateChanged(int state, boolean pending) {}
         default void onVersionInfo(String puSw, String cuSw, String hw) {}
         default void onNotification(byte[] sppData) {}
+    }
+
+    public interface SignalCallback {
+        void onSignal(int rssi);
+        void onSignalUnavailable(String reason);
     }
 
     private void completePendingWakeSpeedStep(SmoovControlUnitSession session) {
@@ -224,6 +232,7 @@ public class SmoovBleController {
     private int pendingControlUnitKeyTelegramId = -1;
     private boolean pendingControlUnitKeyFromStore = false;
     private byte[] pendingEncryptionKey = null;
+    private byte[] powerQrFingerprint;
     private boolean pendingKeyForControlUnit = false;
     private boolean pendingDirectKeyAttempt = false;
     private String requestedControlUnitAddress;
@@ -246,6 +255,9 @@ public class SmoovBleController {
     private boolean controlProbeResponseReceived;
     private boolean controlProbeAckSent;
     private boolean automaticControlProbe;
+    private boolean signalSessionHeld;
+    private boolean signalSessionPending;
+    private boolean signalSpeedBlocked;
     private byte[] pendingControlProbeAck;
     // The official app keeps the phone on F6 while the remote talks to 32; set false to restore the old disconnect-first switch.
     private static final boolean KEEP_POWER_UNIT_CONNECTED = true;
@@ -333,7 +345,7 @@ public class SmoovBleController {
     private final Runnable controlSessionTick = this::runControlSessionTick;
     private long lastControlSessionDiagnosticCycle = -1;
     private final SmoovDriveCommandTracker driveCommandTracker = new SmoovDriveCommandTracker();
-    private StatusCallback statusCallback;
+    private volatile StatusCallback statusCallback;
 
     private int lastPowerUnitSoc = -1;
     private int lastControlUnitSoc = -1;
@@ -357,6 +369,19 @@ public class SmoovBleController {
             Collections.newSetFromMap(new WeakHashMap<>());
     private PendingBleWrite pendingWrite = null;
     private boolean writeQueuePaused = false;
+    private PendingSignal pendingSignal;
+    private BluetoothGatt timedOutSignalGatt;
+
+    private static final class PendingSignal {
+        final BluetoothGatt gatt;
+        final SignalCallback callback;
+        Runnable timeout;
+
+        PendingSignal(BluetoothGatt gatt, SignalCallback callback) {
+            this.gatt = gatt;
+            this.callback = callback;
+        }
+    }
 
     private interface WriteCompletion {
         void onComplete(int status);
@@ -506,6 +531,8 @@ public class SmoovBleController {
             notifyDiagnostic("PU-QR abgelehnt: ungültiges Format; Inhalt nicht protokolliert");
             throw new IllegalArgumentException("Invalid QR code");
         }
+        clearPowerQrFingerprint();
+        powerQrFingerprint = qrFingerprint(qrCode);
         if (powerUnitKey != null) Arrays.fill(powerUnitKey, (byte) 0);
         powerUnitKey = key.clone();
         this.puEncryptor = new SmoovEncryptor(key);
@@ -516,8 +543,30 @@ public class SmoovBleController {
         }
     }
 
+    private static byte[] qrFingerprint(String qrCode) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(qrCode.getBytes(StandardCharsets.UTF_8));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    public boolean isSamePowerUnitQrCode(String qrCode) {
+        return powerQrFingerprint != null && qrCode != null
+                && MessageDigest.isEqual(powerQrFingerprint, qrFingerprint(qrCode));
+    }
+
+    public void clearPowerQrFingerprint() {
+        if (powerQrFingerprint != null) Arrays.fill(powerQrFingerprint, (byte) 0);
+        powerQrFingerprint = null;
+    }
+
     public void setStatusCallback(StatusCallback callback) {
         this.statusCallback = callback;
+    }
+
+    public void clearStatusCallback(StatusCallback callback) {
+        if (this.statusCallback == callback) this.statusCallback = null;
     }
 
     public SmoovKeyStore getKeyStore() {
@@ -563,6 +612,72 @@ public class SmoovBleController {
     public boolean canScanPowerUnitQrCode() {
         return puGattReady && !puAesConfirmed && !puAesActive;
     }
+
+    public void readControlSignal(SignalCallback callback) {
+        BluetoothGatt gatt = cuGatt;
+        if (gatt == null || !cuConnected || cuWriteChar == null || cuNotifyChar == null
+                || (controlProbeStage != ControlProbeStage.IDLE
+                    && controlProbeStage != ControlProbeStage.DONE)) {
+            callback.onSignalUnavailable("32-Signal derzeit nicht verfügbar");
+            return;
+        }
+        writerHandler.post(() -> {
+            if (gatt != cuGatt || pendingSignal != null || timedOutSignalGatt == gatt) {
+                mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung nicht verfügbar"));
+                return;
+            }
+            synchronized (writeLock) {
+                if (pendingWrite != null || !writeQueue.isEmpty() || writeQueuePaused) {
+                    mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung wegen BLE-Aktivität verschoben"));
+                    return;
+                }
+            }
+            PendingSignal request = new PendingSignal(gatt, callback);
+            pendingSignal = request;
+            request.timeout = () -> {
+                if (pendingSignal != request) return;
+                pendingSignal = null;
+                timedOutSignalGatt = gatt;
+                mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung ohne Antwort"));
+            };
+            boolean started;
+            try {
+                started = gatt.readRemoteRssi();
+            } catch (SecurityException e) {
+                pendingSignal = null;
+                mainHandler.post(() -> callback.onSignalUnavailable("Bluetooth-Berechtigung für 32-Signalmessung fehlt"));
+                return;
+            }
+            if (!started) {
+                pendingSignal = null;
+                mainHandler.post(() -> callback.onSignalUnavailable("32-Signalmessung konnte nicht gestartet werden"));
+                return;
+            }
+            writerHandler.postDelayed(request.timeout, 5_000);
+        });
+    }
+
+    private void completeControlSignal(BluetoothGatt gatt, int rssi, int status) {
+        writerHandler.post(() -> {
+            if (timedOutSignalGatt == gatt) {
+                timedOutSignalGatt = null;
+                return;
+            }
+            PendingSignal request = pendingSignal;
+            if (request == null || request.gatt != gatt) return;
+            pendingSignal = null;
+            writerHandler.removeCallbacks(request.timeout);
+            mainHandler.post(() -> {
+                if (gatt != cuGatt || !cuConnected) {
+                    request.callback.onSignalUnavailable("32-Verbindung während der Signalmessung verloren");
+                } else if (status != BluetoothGatt.GATT_SUCCESS || rssi < -127 || rssi > 20) {
+                    request.callback.onSignalUnavailable("32-Signalmessung fehlgeschlagen: Bluetooth-Status " + status);
+                } else {
+                    request.callback.onSignal(rssi);
+                }
+            });
+        });
+    }
     public boolean isReadyForCommands() {
         return puConnected && puAesConfirmed && (cuPaired || controlProbeCompleted);
     }
@@ -593,6 +708,7 @@ public class SmoovBleController {
             notifyError("Ungültige Power-Unit-MAC-Adresse");
             return false;
         }
+        clearPowerQrFingerprint();
         if (controlProbeKey != null) Arrays.fill(controlProbeKey, (byte) 0);
         controlProbeKey = null;
         clearPendingWakeSpeedStep();
@@ -711,6 +827,26 @@ public class SmoovBleController {
             automaticControlProbe = false;
             return false;
         }
+        return true;
+    }
+
+    public boolean startPassiveControlEndpoint() {
+        automaticControlProbe = false;
+        signalSessionHeld = true;
+        if (switchToControlEndpoint()) return true;
+        signalSessionHeld = false;
+        return false;
+    }
+
+    public boolean isSignalSessionPending() {
+        return signalSessionPending;
+    }
+
+    public boolean releaseSignalSession() {
+        if (!signalSessionHeld || !signalSessionPending || !cuConnected || cuGatt == null) return false;
+        signalSessionHeld = false;
+        signalSessionPending = false;
+        startControlSession();
         return true;
     }
 
@@ -908,7 +1044,12 @@ public class SmoovBleController {
         }
         notifyDiagnostic("32 korreliertes ACK auf GATT-Ebene bestätigt; ACK-Inhalt verborgen");
         notifyWorkflowStatus("32 exakt passende CU-Key-verschlüsselte Antwort empfangen; ACK auf GATT-Ebene bestätigt. Pairing-Erfolg unbekannt.");
-        startControlSession();
+        if (signalSessionHeld) {
+            signalSessionPending = true;
+            notifyWorkflowStatus("32-Probe bestätigt; Einschalten wartet auf stabile Signalmessung.");
+        } else {
+            startControlSession();
+        }
     }
 
     // ========== Control-unit session on endpoint 32 ==========
@@ -1083,6 +1224,8 @@ public class SmoovBleController {
     }
 
     private void clearControlProbe() {
+        signalSessionHeld = false;
+        signalSessionPending = false;
         clearPendingWakeSpeedStep();
         automaticControlProbe = false;
         if (controlProbeTimeout != null) mainHandler.removeCallbacks(controlProbeTimeout);
@@ -1142,6 +1285,7 @@ public class SmoovBleController {
     }
 
     public void disconnect() {
+        clearPowerQrFingerprint();
         invalidateLedState();
         failDeviceSetting("F6 getrennt");
         stopSpeedMonitoringWithMessage("F6 getrennt");
@@ -1280,6 +1424,10 @@ public class SmoovBleController {
     }
 
     public boolean stepSpeed32(int direction, boolean autoWake, boolean repeatedSpeed) {
+        if (signalSpeedBlocked) {
+            notifyError("Speed-Schritt gesperrt: Signalbedingter Standby oder Wiederverbindung läuft");
+            return false;
+        }
         if (!isControlUnitReadyForCommands()) {
             notifyError("Speed-Schritt an 32 nicht gesendet: 32-Sitzung nicht aktiv");
             return false;
@@ -1334,6 +1482,11 @@ public class SmoovBleController {
             pendingWakeSpeedDirection = 0;
             pendingWakeSpeedRepeated = false;
         }
+    }
+
+    public void setSignalSpeedBlocked(boolean blocked) {
+        signalSpeedBlocked = blocked;
+        if (blocked) cancelQueuedSpeedSteps(false);
     }
 
     public boolean wakeControlUnit32() {
@@ -2129,18 +2282,27 @@ public class SmoovBleController {
             notifyDiagnostic("PU GATT callback: status=" + status + ", newState=" + newState);
             mainHandler.post(() -> {
                 if (gatt != puGatt) return;
-                if (newState == BluetoothProfile.STATE_CONNECTED) {
+                if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
                     Log.d(TAG, "PU GATT connected, discovering services...");
                     puConnected = true;
                     setConnectionState(ConnectionState.CONNECTED);
                     requestMtuBeforeDiscovery(gatt, "Power Unit");
-                } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
+                } else if (status != BluetoothGatt.GATT_SUCCESS
+                        || newState == BluetoothProfile.STATE_DISCONNECTED) {
                     Log.w(TAG, "PU GATT disconnected");
-                    if (switchingToControlEndpoint) {
+                    if (switchingToControlEndpoint && status == BluetoothGatt.GATT_SUCCESS) {
                         notifyDiagnostic("F6 getrennt; starte 32-GATT-Diagnose");
                         connectControlEndpointDiagnostic();
                         return;
                     }
+                    if (switchingToControlEndpoint) {
+                        switchingToControlEndpoint = false;
+                        if (switchTimeoutRunnable != null) {
+                            mainHandler.removeCallbacks(switchTimeoutRunnable);
+                            switchTimeoutRunnable = null;
+                        }
+                    }
+                    boolean disconnectedBeforeGattReady = !puGattReady;
                     puConnected = false;
                     invalidateLedState();
                     failDeviceSetting("F6 getrennt");
@@ -2178,6 +2340,11 @@ public class SmoovBleController {
                     puNotifyChar = null;
                     if (pairingPhase == PairingPhase.POWER_UNIT_PAIRING) {
                         notifyError("Power Unit disconnected during pairing");
+                    }
+                    if (status != BluetoothGatt.GATT_SUCCESS) {
+                        notifyError("Verbindung zum Antrieb fehlgeschlagen: Bluetooth-Status " + status);
+                    } else if (disconnectedBeforeGattReady) {
+                        notifyError("Verbindung zum Antrieb vor abgeschlossener Bluetooth-Einrichtung getrennt");
                     }
                     notifyConnectionStateChanged();
                 }
@@ -2285,6 +2452,11 @@ public class SmoovBleController {
     };
 
     private final BluetoothGattCallback cuDiagnosticCallback = new BluetoothGattCallback() {
+        @Override
+        public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
+            completeControlSignal(gatt, rssi, status);
+        }
+
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             mainHandler.post(() -> {
@@ -2443,6 +2615,11 @@ public class SmoovBleController {
 
     private final BluetoothGattCallback cuGattCallback = new BluetoothGattCallback() {
         @Override
+        public void onReadRemoteRssi(BluetoothGatt gatt, int rssi, int status) {
+            completeControlSignal(gatt, rssi, status);
+        }
+
+        @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
             mainHandler.post(() -> {
                 if (gatt != cuGatt) return;
@@ -2564,7 +2741,10 @@ public class SmoovBleController {
     private void notifyConnectionStateChanged() {
         if (statusCallback != null) {
             ConnectionState state = getConnectionState();
-            mainHandler.post(() -> statusCallback.onConnectionStateChanged(state));
+            mainHandler.post(() -> {
+                StatusCallback callback = statusCallback;
+                if (callback != null) callback.onConnectionStateChanged(state);
+            });
             notifyReadinessChanged();
         }
     }
@@ -2580,7 +2760,10 @@ public class SmoovBleController {
     private void notifyDiagnostic(String message) {
         Log.i(TAG, "DIAG: " + message);
         if (statusCallback != null) {
-            mainHandler.post(() -> statusCallback.onDiagnostic(message));
+            mainHandler.post(() -> {
+                StatusCallback callback = statusCallback;
+                if (callback != null) callback.onDiagnostic(message);
+            });
         }
     }
 
@@ -2597,14 +2780,20 @@ public class SmoovBleController {
 
     private void notifyWorkflowStatus(String message) {
         if (statusCallback != null) {
-            mainHandler.post(() -> statusCallback.onWorkflowStatus(message));
+            mainHandler.post(() -> {
+                StatusCallback callback = statusCallback;
+                if (callback != null) callback.onWorkflowStatus(message);
+            });
         }
     }
 
     private void notifyReadinessChanged() {
         if (statusCallback != null) {
             boolean ready = isReadyForCommands();
-            mainHandler.post(() -> statusCallback.onReadinessChanged(ready));
+            mainHandler.post(() -> {
+                StatusCallback callback = statusCallback;
+                if (callback != null) callback.onReadinessChanged(ready);
+            });
         }
     }
 
@@ -2788,6 +2977,11 @@ public class SmoovBleController {
         byte[] controlUnitKey = SmoovKeyDerivation.qrToKey(qrCode);
         if (controlUnitKey == null) {
             notifyError("Der Bedieneinheit-QR-Code ist ungültig (erwartet werden 22 Zeichen)");
+            return false;
+        }
+        if (isSamePowerUnitQrCode(qrCode)) {
+            Arrays.fill(controlUnitKey, (byte) 0);
+            notifyError("Der Bedieneinheit-QR-Code ist mit dem Antriebs-QR-Code identisch");
             return false;
         }
 
@@ -3985,6 +4179,13 @@ public class SmoovBleController {
     private void discardWritesForGatt(BluetoothGatt gatt) {
         writerHandler.post(() -> {
             abandonedGatts.add(gatt);
+            if (pendingSignal != null && pendingSignal.gatt == gatt) {
+                PendingSignal cancelled = pendingSignal;
+                pendingSignal = null;
+                writerHandler.removeCallbacks(cancelled.timeout);
+                mainHandler.post(() -> cancelled.callback.onSignalUnavailable("32-Verbindung während der Signalmessung verloren"));
+            }
+            if (timedOutSignalGatt == gatt) timedOutSignalGatt = null;
             int discarded = 0;
             synchronized (writeLock) {
                 if (pendingWrite != null && pendingWrite.gatt == gatt) {

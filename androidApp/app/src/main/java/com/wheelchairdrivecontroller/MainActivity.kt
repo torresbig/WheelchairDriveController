@@ -46,6 +46,8 @@ import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.wheelchairdrivecontroller.ble.SmoovBleController
 import com.wheelchairdrivecontroller.ble.SmoovDriveSettings
 import com.wheelchairdrivecontroller.ble.SmoovBleController.ConnectionState
+import com.wheelchairdrivecontroller.ble.SmoovSignalMonitor
+import com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation
 
 class MainActivity : AppCompatActivity() {
 
@@ -67,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var switchAutoWake: SwitchCompat
     private lateinit var qrScanLauncher: ActivityResultLauncher<ScanOptions>
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var notificationPermissionLauncher: ActivityResultLauncher<String>
     private var qrTarget: QrTarget? = null
     private var setupStep: SetupStep? = null
     private var freshSetup = false
@@ -131,6 +134,31 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val batteryHandler = Handler(Looper.getMainLooper())
+    private val signalUiHandler = Handler(Looper.getMainLooper())
+    private val signalUiTick = object : Runnable {
+        override fun run() {
+            if (!foreground || !::controller.isInitialized) return
+            if (SmoovSignalService.active) {
+                renderSignal(SmoovSignalService.rssi.takeIf { SmoovSignalService.isFresh() },
+                    SmoovSignalService.status)
+                updateDriveControls()
+            } else if (SmoovSignalService.interrupted(this@MainActivity)) {
+                renderSignal(null, SmoovSignalService.status ?: getString(R.string.signal_interrupted))
+                updateDriveControls()
+            } else {
+                controller.readControlSignal(object : SmoovBleController.SignalCallback {
+                    override fun onSignal(rssi: Int) {
+                        if (foreground && !SmoovSignalService.active) renderSignal(rssi, null)
+                    }
+
+                    override fun onSignalUnavailable(reason: String) {
+                        if (foreground && !SmoovSignalService.active) renderSignal(null, reason)
+                    }
+                })
+            }
+            signalUiHandler.postDelayed(this, 5_000)
+        }
+    }
     private val batteryStale = Runnable {
         findViewById<TextView>(R.id.tvCockpitBattery).setText(R.string.battery_unavailable)
         findViewById<TextView>(R.id.tvBattery).setText(R.string.battery_stale)
@@ -184,7 +212,8 @@ class MainActivity : AppCompatActivity() {
     private val finishDiscovery = Runnable { finishDiscovery() }
     private val reconnect = Runnable {
         reconnectPending = false
-        if (foreground && pinUnlocked && autoConnectRequested &&
+        if (!SmoovSignalService.active && !SmoovSignalService.interrupted(this@MainActivity) &&
+            foreground && pinUnlocked && autoConnectRequested &&
             controller.connectionState == ConnectionState.DISCONNECTED) {
             val address = reconnectAddress
             if (address == null) {
@@ -194,7 +223,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val connectionWatchdog = Runnable {
-        if (foreground && pinUnlocked && autoConnectRequested && autoControlRequested && storedSetupReady &&
+        if (!SmoovSignalService.active && !SmoovSignalService.interrupted(this) &&
+            foreground && pinUnlocked && autoConnectRequested && autoControlRequested && storedSetupReady &&
             !controller.isControlUnitReadyForCommands()) {
             hadPowerConnection = false
             hadControlConnection = false
@@ -205,6 +235,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startConnectionWatchdog() {
         reconnectHandler.removeCallbacks(connectionWatchdog)
+        if (SmoovSignalService.active || SmoovSignalService.interrupted(this)) return
         if (storedSetupReady && autoControlRequested && discoveryTarget == null && !discoverySelectionPending) {
             reconnectHandler.postDelayed(connectionWatchdog, 20_000)
         }
@@ -221,7 +252,9 @@ class MainActivity : AppCompatActivity() {
         updateSpeedDisplay()
 
         // Controller initialisieren
-        controller = SmoovBleController(this)
+        controller = SmoovSignalService.controller.takeIf { SmoovSignalService.active }
+            ?: SmoovBleController(this)
+        SmoovSignalService.attachActivity(this)
         controller.setStatusCallback(callback)
         try {
             controller.keyStore.removePersonalData()
@@ -267,6 +300,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnOpenSettings).setOnClickListener { navigation.selectedItemId = R.id.navSettings }
         findViewById<Button>(R.id.btnBackToCockpit).setOnClickListener { navigation.selectedItemId = R.id.navControl }
         findViewById<Button>(R.id.btnSetupWizard).setOnClickListener {
+            if (!stopSignalMonitoring()) return@setOnClickListener
             autoConnectRequested = false
             autoControlRequested = false
             reconnectHandler.removeCallbacks(reconnect)
@@ -311,7 +345,12 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnCockpitLight).setOnClickListener { toggleLight() }
         findViewById<Button>(R.id.btnCockpitConnection).setOnClickListener {
-            if (controller.connectionState == ConnectionState.DISCONNECTED) reconnectAndWake()
+            if (SmoovSignalService.active && SmoovSignalService.recoveryPending) {
+                if (!stopSignalMonitoring()) return@setOnClickListener
+                controller.disconnect()
+                manualDisconnected = true
+                reconnectAndWake()
+            } else if (controller.connectionState == ConnectionState.DISCONNECTED) reconnectAndWake()
             else requestStandbyDisconnect()
         }
         findViewById<Button>(R.id.btnSettingsLight).setOnClickListener { toggleLight() }
@@ -388,6 +427,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         Toast.makeText(this, R.string.unit_save_error, Toast.LENGTH_LONG).show()
                     }
+                    findViewById<Button>(R.id.btnSignalMonitor).setOnClickListener { showSignalSettings() }
                 }
                 .setNegativeButton(R.string.cancel, null)
                 .show()
@@ -454,16 +494,7 @@ class MainActivity : AppCompatActivity() {
                             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.control_qr_not_ready)
                             return@registerForActivityResult
                         }
-                        if (setupStep == SetupStep.CONTROL_QR) setupStep = SetupStep.WAIT_KEY
-                        val queued = controller.pairControlUnitQrCode(scannedCode.trim())
-                        if (!queued && setupStep == SetupStep.WAIT_KEY) setupStep = SetupStep.CONTROL_QR
-                        updateSetupWizard()
-                        renderSetupWizard()
-                        addDiagnostic(if (queued) {
-                            "CU-QR verarbeitet; Key-Transfer angefordert (QR-Inhalt verborgen)"
-                        } else {
-                            "CU-QR konnte nicht übertragen werden (QR-Inhalt verborgen)"
-                        })
+                        handleControlQrCode(scannedCode.trim())
                     }
                     null -> {
                         addDiagnostic("QR-Scan verworfen: kein Scan-Ziel registriert")
@@ -480,6 +511,9 @@ class MainActivity : AppCompatActivity() {
                 qrTarget = null
                 renderSetupWizard()
             }
+            notificationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                if (!granted) Toast.makeText(this, R.string.signal_warning_silent, Toast.LENGTH_LONG).show()
+            }
         }
 
         findViewById<Button>(R.id.btnFindPowerUnit).setOnClickListener {
@@ -494,6 +528,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (!pinUnlocked) return@setOnClickListener
             if (controller.getConnectionState() != ConnectionState.DISCONNECTED) {
+                if (!stopSignalMonitoring()) return@setOnClickListener
                 autoConnectRequested = false
                 autoControlRequested = false
                 reconnectHandler.removeCallbacks(reconnect)
@@ -502,6 +537,11 @@ class MainActivity : AppCompatActivity() {
                 controller.disconnect()
                 remoteEnabled = false
             } else {
+                if (!SmoovSignalService.active && SmoovSignalService.interrupted(this) &&
+                    !SmoovSignalService.clearInterruption(this)) {
+                    Toast.makeText(this, R.string.signal_save_failed, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
                 if (!hasBluetoothPermissions()) {
                     checkPermissions()
                     Toast.makeText(this, R.string.bluetooth_permission_connect, Toast.LENGTH_LONG).show()
@@ -618,6 +658,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         btnStopControlSession.setOnClickListener {
+            if (!stopSignalMonitoring()) return@setOnClickListener
             remoteEnabled = false
             autoControlRequested = false
             reconnectHandler.removeCallbacks(connectionWatchdog)
@@ -654,6 +695,7 @@ class MainActivity : AppCompatActivity() {
                 val now = SystemClock.uptimeMillis()
                 if (firstStandbyPlusAt >= 0 && now - firstStandbyPlusAt <= 2000) {
                     firstStandbyPlusAt = -1
+                    if (!stopSignalMonitoring()) return@setOnClickListener
                     controller.wakeControlUnit32()
                 } else {
                     firstStandbyPlusAt = now
@@ -688,6 +730,12 @@ class MainActivity : AppCompatActivity() {
         configureSpeedHold(btnSpeedDown, -1)
 
         btnWakeControlUnit.setOnClickListener {
+            val recoveryWasPending = SmoovSignalService.active && SmoovSignalService.recoveryPending
+            if (!stopSignalMonitoring()) return@setOnClickListener
+            if (recoveryWasPending) {
+                reconnectAndWake()
+                return@setOnClickListener
+            }
             if (controller.wakeControlUnit32()) {
                 Toast.makeText(this, R.string.wake_requested, Toast.LENGTH_LONG).show()
             }
@@ -702,9 +750,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        val longStopAction = {
+        val longStopAction = action@{
             endSpeedHold()
             firstStandbyPlusAt = -1
+            if (!stopSignalMonitoring()) return@action
             when {
                 manualDisconnected && controller.connectionState == ConnectionState.DISCONNECTED -> reconnectAndWake()
                 controller.getControlUnitSystemMode() == 1 -> if (controller.stop32(true)) {
@@ -761,7 +810,12 @@ class MainActivity : AppCompatActivity() {
                     controller.keyStore.loadKey("CU:$address") != null
                 storedSetupReady = paired &&
                     controller.keyStore.loadControlAddress(address) != null
+                if (SmoovSignalService.interrupted(this) && !SmoovSignalService.active) {
+                    manualDisconnected = true
+                    connectionActionError = R.string.signal_interrupted
+                }
                 updateDriveControls()
+                if (SmoovSignalService.active && SmoovSignalService.controller === controller) return
                 if (paired && manualDisconnected && storedSetupReady) {
                     return
                 } else if (paired) {
@@ -796,6 +850,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestStandbyDisconnect() {
         if (standbyDisconnectPending || reconnectWakePending) return
+        if (!stopSignalMonitoring()) return
         connectionActionError = null
         endSpeedHold()
         controller.cancelQueuedSpeedSteps(false)
@@ -837,6 +892,10 @@ class MainActivity : AppCompatActivity() {
     private fun reconnectAndWake() {
         if (reconnectWakePending || standbyDisconnectPending ||
             controller.connectionState != ConnectionState.DISCONNECTED) return
+        if (!stopSignalMonitoring() || !SmoovSignalService.clearInterruption(this)) {
+            showConnectionActionError(R.string.signal_save_failed)
+            return
+        }
         connectionActionError = null
         if (!storedSetupReady) {
             showConnectionActionError(R.string.reconnect_no_setup)
@@ -898,6 +957,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun scheduleReconnect() {
+        if (SmoovSignalService.active || SmoovSignalService.interrupted(this)) return
         if (!foreground || !pinUnlocked || !autoConnectRequested || reconnectPending) return
         if (!hasBluetoothPermissions()) {
             findViewById<TextView>(R.id.tvWorkflow).setText(R.string.bluetooth_permission_needed)
@@ -925,6 +985,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startAutomaticControlIfReady() {
+        if (SmoovSignalService.active || SmoovSignalService.interrupted(this)) return
         if (!foreground || !pinUnlocked || !autoControlRequested || discoveryTarget != null ||
             discoverySelectionPending) return
         if (restoreControlKey) {
@@ -974,7 +1035,8 @@ class MainActivity : AppCompatActivity() {
                     discoveryTarget = null
                     clearDiscoverySelection()
                 }
-                if (autoConnectRequested && ((hadPowerConnection && !powerConnected) ||
+                if (!SmoovSignalService.active && !SmoovSignalService.interrupted(this@MainActivity) &&
+                    autoConnectRequested && ((hadPowerConnection && !powerConnected) ||
                     (hadControlConnection && !controlConnected && autoControlRequested))) {
                     hadControlConnection = false
                     hadPowerConnection = false
@@ -1066,6 +1128,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onControlProbeResponseTimeout() {
             runOnUiThread {
+                if (SmoovSignalService.active || SmoovSignalService.interrupted(this@MainActivity)) return@runOnUiThread
                 setupDiagnostic("32-Probe: keine Anwendungsantwort; Einrichtung=$freshSetup, Wiederholung=$recoveryAttempted")
                 if (!autoControlRequested || !storedSetupReady || freshSetup) return@runOnUiThread
                 if (recoveryAttempted) {
@@ -1694,6 +1757,114 @@ class MainActivity : AppCompatActivity() {
         findViewById<TextView>(R.id.wizardMessage).text = message
     }
 
+    private fun renderSignal(value: Int?, message: String?) {
+        val text = if (value == null) getString(R.string.signal_unavailable)
+        else getString(R.string.signal_value, value)
+        val details = mutableListOf(text)
+        if (!message.isNullOrBlank()) details.add(message)
+        if (SmoovSignalService.active && !SmoovSignalService.warningsAvailable(this)) {
+            details.add(getString(R.string.signal_warning_silent))
+        }
+        findViewById<TextView>(R.id.tvControlSignal).text = details.joinToString("\n")
+    }
+
+    private fun stopSignalMonitoring(): Boolean {
+        if (!SmoovSignalService.active) return true
+        val recoveryWasPending = SmoovSignalService.recoveryPending
+        if (!SmoovSignalService.stop(this)) {
+            Toast.makeText(this, R.string.signal_save_failed, Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (recoveryWasPending) {
+            autoConnectRequested = false
+            autoControlRequested = false
+            reconnectHandler.removeCallbacks(reconnect)
+            reconnectHandler.removeCallbacks(connectionWatchdog)
+            reconnectPending = false
+            controller.disconnect()
+            manualDisconnected = true
+        }
+        signalUiHandler.removeCallbacks(signalUiTick)
+        if (foreground) signalUiHandler.post(signalUiTick)
+        updateDriveControls()
+        return true
+    }
+
+    private fun showSignalSettings() {
+        if (SmoovSignalService.active) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.signal_settings)
+                .setMessage(R.string.signal_disable_question)
+                .setPositiveButton(R.string.signal_disable) { _, _ -> stopSignalMonitoring() }
+                .setNegativeButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        val prefs = getSharedPreferences("signal_thresholds", MODE_PRIVATE)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (20 * resources.displayMetrics.density).toInt()
+            setPadding(padding, padding, padding, 0)
+        }
+        content.addView(TextView(this).apply { setText(R.string.signal_threshold_help) })
+        fun threshold(key: String, hint: Int): EditText = EditText(this).apply {
+            setHint(hint)
+            inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            if (prefs.contains(key)) setText(prefs.getInt(key, 0).toString())
+            content.addView(this)
+        }
+        val standby = threshold("standby", R.string.signal_standby_threshold)
+        val warning = threshold("warning", R.string.signal_warning_threshold)
+        val recovery = threshold("recovery", R.string.signal_recovery_threshold)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.signal_settings)
+            .setView(content)
+            .setPositiveButton(R.string.signal_enable, null)
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val stopValue = standby.text.toString().toIntOrNull()
+                val warningValue = warning.text.toString().toIntOrNull()
+                val recoveryValue = recovery.text.toString().toIntOrNull()
+                if (stopValue == null || warningValue == null || recoveryValue == null) {
+                    Toast.makeText(this, R.string.signal_invalid_thresholds, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                try {
+                    SmoovSignalMonitor(stopValue, warningValue, recoveryValue)
+                } catch (e: IllegalArgumentException) {
+                    Toast.makeText(this, R.string.signal_invalid_thresholds, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (!controller.isControlUnitReadyForCommands || !storedSetupReady) {
+                    Toast.makeText(this, R.string.signal_not_ready, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                if (!prefs.edit().putInt("standby", stopValue).putInt("warning", warningValue)
+                        .putInt("recovery", recoveryValue).commit() ||
+                    !SmoovSignalService.start(this, controller, stopValue, warningValue, recoveryValue)) {
+                    Toast.makeText(this, R.string.signal_save_failed, Toast.LENGTH_LONG).show()
+                    return@setOnClickListener
+                }
+                autoConnectRequested = false
+                autoControlRequested = false
+                reconnectHandler.removeCallbacks(reconnect)
+                reconnectHandler.removeCallbacks(connectionWatchdog)
+                reconnectPending = false
+                dialog.dismiss()
+                signalUiHandler.removeCallbacks(signalUiTick)
+                if (foreground) signalUiHandler.post(signalUiTick)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        dialog.show()
+    }
+
     private fun startSetupWizard() {
         freshSetup = true
         recoveryAttempted = false
@@ -1701,6 +1872,41 @@ class MainActivity : AppCompatActivity() {
         restoreControlKeyStarted = false
         showSetupWizard(SetupStep.SEARCH_POWER)
         requestDiscovery(DiscoveryTarget.POWER_UNIT)
+    }
+
+    private fun handleControlQrCode(code: String) {
+        val key = SmoovKeyDerivation.qrToKey(code)
+        if (key == null) {
+            findViewById<TextView>(R.id.tvWorkflow).setText(R.string.control_qr_invalid)
+            showSetupSearchError(getString(R.string.control_qr_invalid))
+            Toast.makeText(this, R.string.control_qr_invalid, Toast.LENGTH_LONG).show()
+            return
+        }
+        java.util.Arrays.fill(key, 0.toByte())
+        if (controller.isSamePowerUnitQrCode(code)) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.duplicate_qr_title)
+                .setMessage(R.string.duplicate_qr_message)
+                .setPositiveButton(R.string.duplicate_qr_rescan) { _, _ ->
+                    btnPairControlUnit.performClick()
+                }
+                .setNegativeButton(R.string.duplicate_qr_restart) { _, _ ->
+                    findViewById<Button>(R.id.btnSetupWizard).performClick()
+                }
+                .setNeutralButton(R.string.cancel, null)
+                .show()
+            return
+        }
+        if (setupStep == SetupStep.CONTROL_QR) setupStep = SetupStep.WAIT_KEY
+        val queued = controller.pairControlUnitQrCode(code)
+        if (!queued && setupStep == SetupStep.WAIT_KEY) setupStep = SetupStep.CONTROL_QR
+        updateSetupWizard()
+        renderSetupWizard()
+        addDiagnostic(if (queued) {
+            "CU-QR verarbeitet; Key-Transfer angefordert (QR-Inhalt verborgen)"
+        } else {
+            "CU-QR konnte nicht übertragen werden (QR-Inhalt verborgen)"
+        })
     }
 
     private fun showSetupWizard(step: SetupStep) {
@@ -1712,6 +1918,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeSetupWizard() {
+        controller.clearPowerQrFingerprint()
         reconnectHandler.removeCallbacks(setupTimeout)
         if (setupStep != SetupStep.COMPLETE) {
             autoConnectRequested = false
@@ -1851,12 +2058,16 @@ class MainActivity : AppCompatActivity() {
                 controller.isAesCommunicationReady && mode == 2 && !controller.isDriveSettingsReadPending
         if (mode != 2 || !cuReady) firstStandbyPlusAt = -1
         val actionPending = standbyDisconnectPending || reconnectWakePending
+        val signalRecovery = SmoovSignalService.active && SmoovSignalService.recoveryPending
+        if (signalRecovery) endSpeedHold()
         val disconnectedGestures = manualDisconnected && storedSetupReady &&
             controller.connectionState == ConnectionState.DISCONNECTED && !actionPending
         findViewById<TextView>(R.id.tvCockpitProfile).isEnabled = !actionPending
         findViewById<Button>(R.id.btnCockpitConnection).apply {
-            setText(if (controller.connectionState == ConnectionState.DISCONNECTED) R.string.connect else R.string.disconnect_connection)
-            isEnabled = !actionPending && (controller.connectionState == ConnectionState.DISCONNECTED && storedSetupReady ||
+            val manualRecovery = SmoovSignalService.active && SmoovSignalService.recoveryPending
+            setText(if (manualRecovery || controller.connectionState == ConnectionState.DISCONNECTED) R.string.connect else R.string.disconnect_connection)
+            isEnabled = !actionPending && (manualRecovery && storedSetupReady ||
+                controller.connectionState == ConnectionState.DISCONNECTED && storedSetupReady ||
                 controller.connectionState == ConnectionState.CONNECTED)
         }
         findViewById<TextView>(R.id.tvCockpitStatus).text = when {
@@ -1876,10 +2087,10 @@ class MainActivity : AppCompatActivity() {
             else -> getString(R.string.control_mode_value, mode)
         }
         findViewById<Button>(R.id.btnSpeedUp).apply {
-            isEnabled = disconnectedGestures || (!actionPending && cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending())
+            isEnabled = disconnectedGestures || (!signalRecovery && !actionPending && cuReady && remoteEnabled && mode in 1..2 && !controller.isWakeConfirmationPending())
         }
         findViewById<Button>(R.id.btnSpeedDown).apply {
-            isEnabled = !actionPending && cuReady && remoteEnabled && mode == 1 && !controller.isWakeConfirmationPending()
+            isEnabled = !signalRecovery && !actionPending && cuReady && remoteEnabled && mode == 1 && !controller.isWakeConfirmationPending()
         }
 
         btnShortStop.apply {
@@ -1964,6 +2175,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        signalUiHandler.removeCallbacks(signalUiTick)
         batteryHandler.removeCallbacks(batteryPoll)
         batteryHandler.removeCallbacks(profilePoll)
         stopDiscoveryScan()
@@ -1981,6 +2193,8 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         foreground = true
+        signalUiHandler.removeCallbacks(signalUiTick)
+        signalUiHandler.post(signalUiTick)
         if (setupStep != null) renderSetupWizard()
         startPendingSetupQr()
         if (::controller.isInitialized && controller.isAesCommunicationReady) {
@@ -2100,6 +2314,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        signalUiHandler.removeCallbacks(signalUiTick)
         batteryHandler.removeCallbacks(batteryPoll)
         batteryHandler.removeCallbacks(batteryStale)
         batteryHandler.removeCallbacks(profilePoll)
@@ -2112,8 +2327,13 @@ class MainActivity : AppCompatActivity() {
         reconnectHandler.removeCallbacks(reconnectWakeTimeout)
         stopDiscoveryScan()
         clearDiscoverySelection()
-        controller.disconnect()
-        controller.keyStore.lock()
+        SmoovSignalService.detachActivity(this)
+        if (SmoovSignalService.controller === controller) {
+            controller.clearStatusCallback(callback)
+        } else {
+            controller.disconnect()
+            controller.keyStore.lock()
+        }
     }
 
     override fun onRetainCustomNonConfigurationInstance(): Any =

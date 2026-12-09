@@ -274,6 +274,148 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
+    public void duplicateQrIsRejectedWithoutConfusingEqualDerivedKeys() throws Exception {
+        String power = "AAAAAAAAAAAAAAAAAAAAAA";
+        String distinct = "EAAAAAAAAAAAAAAAAAAAAA";
+        assertArrayEquals(
+                com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation.qrToKey(power),
+                com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation.qrToKey(distinct));
+        set("puAesConfirmed", false);
+        set("puAesActive", false);
+        controller.setQrCode(power);
+        set("puAesActive", true);
+        assertTrue(controller.isSamePowerUnitQrCode(power));
+        assertFalse(controller.isSamePowerUnitQrCode(distinct));
+        assertFalse(controller.pairControlUnitQrCode(power));
+        assertFalse(controller.pairControlUnitQrCode("~~~~~~~~~~~~~~~~~~~~~~"));
+        assertTrue(controller.pairControlUnitQrCode(distinct));
+        controller.clearPowerQrFingerprint();
+        assertFalse(controller.isSamePowerUnitQrCode(power));
+    }
+
+    @Test
+    public void powerQrFingerprintIsClearedWhenConnectionEnds() throws Exception {
+        String code = "AAAAAAAAAAAAAAAAAAAAAA";
+        set("puAesConfirmed", false);
+        set("puAesActive", false);
+        controller.setQrCode(code);
+        assertTrue(controller.isSamePowerUnitQrCode(code));
+        controller.disconnect();
+        assertFalse(controller.isSamePowerUnitQrCode(code));
+    }
+
+    @Test
+    public void powerGattErrorIsReportedAndNotTreatedAsConnected() throws Exception {
+        List<String> errors = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onError(String message) {
+                errors.add(message);
+            }
+        });
+        callback("puGattCallback").onConnectionStateChange(
+                pu, 133, android.bluetooth.BluetoothProfile.STATE_CONNECTED);
+        idleMain();
+        assertFalse(controller.isPowerUnitConnected());
+        verify(pu, never()).requestMtu(org.mockito.ArgumentMatchers.anyInt());
+        verify(pu).close();
+        assertTrue(errors.stream().anyMatch(error -> error.contains("133")));
+    }
+
+    @Test
+    public void powerDisconnectBeforeGattReadyIsReported() throws Exception {
+        List<String> errors = new ArrayList<>();
+        controller.setStatusCallback(new SmoovBleController.StatusCallback() {
+            @Override
+            public void onError(String message) {
+                errors.add(message);
+            }
+        });
+        callback("puGattCallback").onConnectionStateChange(
+                pu, BluetoothGatt.GATT_SUCCESS, android.bluetooth.BluetoothProfile.STATE_DISCONNECTED);
+        idleMain();
+        assertTrue(errors.stream().anyMatch(error -> error.contains("Bluetooth-Einrichtung")));
+    }
+
+    @Test
+    public void controlSignalUsesOnlyCurrentGattAndRejectsFailedSamples() throws Exception {
+        set("cuNotifyChar", characteristic());
+        when(cu.readRemoteRssi()).thenReturn(true);
+        List<Integer> samples = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        SmoovBleController.SignalCallback listener = new SmoovBleController.SignalCallback() {
+            @Override
+            public void onSignal(int rssi) {
+                samples.add(rssi);
+            }
+
+            @Override
+            public void onSignalUnavailable(String reason) {
+                failures.add(reason);
+            }
+        };
+        controller.readControlSignal(listener);
+        idleWriter();
+        callback("cuDiagnosticCallback").onReadRemoteRssi(pu, -60, BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+        idleMain();
+        assertTrue(samples.isEmpty());
+        callback("cuDiagnosticCallback").onReadRemoteRssi(cu, -80, BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+        idleMain();
+        assertEquals(Arrays.asList(-80), samples);
+
+        controller.readControlSignal(listener);
+        idleWriter();
+        callback("cuDiagnosticCallback").onReadRemoteRssi(cu, 127, BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+        idleMain();
+        assertEquals(1, samples.size());
+        assertEquals(1, failures.size());
+    }
+
+    @Test
+    public void timedOutSignalCannotBeConfusedWithLaterRequest() throws Exception {
+        set("cuNotifyChar", characteristic());
+        when(cu.readRemoteRssi()).thenReturn(true);
+        List<Integer> samples = new ArrayList<>();
+        List<String> failures = new ArrayList<>();
+        SmoovBleController.SignalCallback listener = new SmoovBleController.SignalCallback() {
+            @Override public void onSignal(int rssi) { samples.add(rssi); }
+            @Override public void onSignalUnavailable(String reason) { failures.add(reason); }
+        };
+        controller.readControlSignal(listener);
+        idleWriter();
+        shadowOf(writer.getLooper()).idleFor(Duration.ofSeconds(5));
+        idleMain();
+        controller.readControlSignal(listener);
+        idleWriter();
+        idleMain();
+        assertEquals(2, failures.size());
+        verify(cu, times(1)).readRemoteRssi();
+        callback("cuDiagnosticCallback").onReadRemoteRssi(cu, -60, BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+        idleMain();
+        assertTrue(samples.isEmpty());
+        controller.readControlSignal(listener);
+        idleWriter();
+        callback("cuDiagnosticCallback").onReadRemoteRssi(cu, -70, BluetoothGatt.GATT_SUCCESS);
+        idleWriter();
+        idleMain();
+        assertEquals(Arrays.asList(-70), samples);
+    }
+
+    @Test
+    public void oldActivityCannotClearNewStatusCallback() throws Exception {
+        SmoovBleController.StatusCallback oldCallback = new SmoovBleController.StatusCallback() {};
+        SmoovBleController.StatusCallback newCallback = new SmoovBleController.StatusCallback() {};
+        controller.setStatusCallback(oldCallback);
+        controller.setStatusCallback(newCallback);
+        controller.clearStatusCallback(oldCallback);
+        assertSame(newCallback, get("statusCallback"));
+    }
+
+    @Test
     public void onlyProbeResponseTimeoutTriggersRecoveryCallback() throws Exception {
         List<String> events = new ArrayList<>();
         controller.setStatusCallback(new SmoovBleController.StatusCallback() {
@@ -540,6 +682,20 @@ public class SmoovBleControllerQueueTest {
     }
 
     @Test
+    public void signalStandbyCancelsQueuedSpeedAndBlocksNewStepsUntilReleased() throws Exception {
+        SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
+        session.start(0);
+        set("cuPaired", true);
+        set("controlSession", session);
+        assertTrue(controller.stepSpeed32(1));
+        controller.setSignalSpeedBlocked(true);
+        assertFalse(session.hasInjectedCommands());
+        assertFalse(controller.stepSpeed32(1, true, true));
+        controller.setSignalSpeedBlocked(false);
+        assertTrue(controller.stepSpeed32(1));
+    }
+
+    @Test
     public void releaseCancelsOnlyRepeatedStepsAndStopCancelsAllQueuedSteps() throws Exception {
         SmoovControlUnitSession session = new SmoovControlUnitSession(() -> 25);
         session.start(0);
@@ -638,6 +794,22 @@ public class SmoovBleControllerQueueTest {
         idleMain();
         assertNotNull(get("controlSession"));
         assertEquals("DONE", get("controlProbeStage").toString());
+    }
+
+    @Test
+    public void passiveProbeDoesNotStartSessionUntilReleased() throws Exception {
+        prepareProbe();
+        set("signalSessionHeld", true);
+        sendProbeAck();
+        idleWriter();
+        callback("cuDiagnosticCallback").onCharacteristicWrite(cu, cuCharacteristic, 0);
+        idleWriter();
+        idleMain();
+        assertNull(get("controlSession"));
+        assertTrue(controller.isSignalSessionPending());
+        assertTrue(controller.releaseSignalSession());
+        assertNotNull(get("controlSession"));
+        assertFalse(controller.releaseSignalSession());
     }
 
     @Test
