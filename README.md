@@ -220,20 +220,6 @@ androidApp/
 
 ---
 
-## Was NICHT in dieses Repository gehört
-
-Gemäß `.gitignore` und Sicherheitsbriefing sind folgende Dateien/Verzeichnisse **ausgeschlossen** und dürfen nicht in ein öffentliches GitHub-Repository committet werden:
-
-- `m5squared/` – Python-Referenzprojekt (separates Repo: roll2own/m5squared)
-- `SETUP.md`, `PROTOCOL.md`, `HISTORY.md`, `MITSCHNITT_MAPPING.md` – enthalten Gerätegeheimnisse
-- `CLAUDE.md*` – internes Projektsicherheitsbriefing
-- `data/` – Wireshark-Captures (PCAPNG), Anleitungen, Abbildungen
-- `apk_analysis/` – dekompilierte Original-App
-- `out/`, `build/`, `.gradle/`, `.idea/` – Build-Ausgabe und IDE-Status
-- `local.properties` – maschinengebundener SDK-Pfad
-- `.venv*/`, `qr_to_key.py`, `extract_f2*.py`, `/proto/`, `/src/` – lokale Analyse-Hilfen
-
-Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt von `androidApp/` (ohne `build/`, `.gradle/`, `local.properties`).
 
 ## Verwandte Dokumente (im Monorepo, nicht öffentlich)
 
@@ -242,6 +228,15 @@ Wenn du das Projekt auf GitHub spiegeln möchtest, committet **nur** den Inhalt 
 - `SETUP.md` – Hardware, Pfade, App-Struktur (enthält Geheimnisse)
 - `MITSCHNITT_MAPPING.md` – Privates historisches Capture-Mapping
 - `m5squared/` – Python-Toolkit für Alber e-motion M25 (QR→Key, Krypto, Protokoll)
+
+## Legal Stuff
+
+Dies Projekt ist für dich und deinen eigenen Smoov. Mach kein scheiß damit. 
+
+- Forschung und Schulung: JA
+- Dein **EIGENEN** Smoov: JA
+- Fremde Geräte: NEIN
+- Kommerzielle Nutzung: NEIN
 
 ## Lizenz & Haftung
 
