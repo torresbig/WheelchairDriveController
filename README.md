@@ -31,7 +31,7 @@ This project is **not affiliated with, endorsed by, or supported by Alber**. It 
 - Device addresses, AES keys and drive profiles are stored using Android's encrypted storage facilities.
 - Setup can be cancelled and restarted.
 
-The setup assistant checks the expected QR-code format. A correctly formatted code alone does not prove that it belongs to the intended device. The updated setup and connection-failure handling have not yet been validated on the actual device.
+The setup assistant checks the expected QR-code format. A correctly formatted code alone does not prove that it belongs to the intended device.
 
 ### Cockpit and manual drive control
 
@@ -44,7 +44,7 @@ The setup assistant checks the expected QR-code format. A correctly formatted co
 - Speed display in km/h or mph.
 - Readout of drive error status and selected drive parameters.
 
-The manual drive controls, short stop, long stop and speed adjustment have been tested on the actual device by the developer. The newer disconnect/reconnect workflow has not yet been tested on the actual device.
+The developer reports that the app's functions have been tested and confirmed on the actual device, except for connection quality: no signal values have yet appeared in the app.
 
 ### Drive profile management
 
@@ -62,7 +62,9 @@ The manual drive controls, short stop, long stop and speed adjustment have been 
 
 ### Experimental signal monitoring
 
-The app contains an optional signal-monitoring feature with configurable thresholds. It can request standby when signal measurements fall below a configured threshold and can attempt to resume the session when measurements recover.
+While the app is in the foreground, it displays the 32 endpoint's signal strength even when automatic signal monitoring is off. When connected, measurements are requested approximately every five seconds; otherwise, or if a measurement fails, the display reports that the signal is unavailable. The display has not yet been verified on the actual device.
+
+The app also contains an optional signal-monitoring feature with configurable thresholds. It can request standby when signal measurements fall below a configured threshold and can attempt to resume the session when measurements recover.
 
 **This feature is highly experimental and has not been tested on the actual device. It is not a safety function.**
 
@@ -89,9 +91,10 @@ This is an early-development project. The status below distinguishes functions t
 | Manual speed control | Tested on the actual device |
 | Short stop and long stop | Tested on the actual device |
 | Speed adjustment and long-press behavior | Tested on the actual device |
-| Drive profile handling | Partially tested; profile editing has restrictions |
-| Updated setup assistant | Not yet validated on the actual device |
-| Updated disconnect / reconnect workflow | Not yet validated on the actual device |
+| Drive profile handling | Tested on the actual device; profile editing has restrictions |
+| Updated setup assistant | Tested on the actual device |
+| Updated disconnect / reconnect workflow | Tested on the actual device |
+| Connection quality display | Not yet verified on the actual device |
 | Experimental signal monitoring and automatic resume | Not tested on the actual device |
 
 A successful test of one function does not validate the safety or reliability of the application as a whole.
@@ -220,7 +223,7 @@ The source code and documentation intentionally exclude real device MAC addresse
 3. **Do not publish device secrets.** Never put real MAC addresses, QR contents, keys or captured plaintext device data in issues, pull requests, logs or public documentation.
 4. **Device setup may require scanning both QR codes again.** Older PIN-protected data is not migrated by the current setup flow.
 5. **The app can change device behavior.** Profile changes, drive parameters and stop commands can affect how the drive behaves. Changes to the active profile may overwrite settings configured by another app.
-6. **Do not treat untested features as device-validated.** In particular, the updated setup assistant, reconnect behavior and signal monitoring have not been tested on the actual device.
+6. **Do not treat untested features as device-validated.** In particular, signal quality display and signal monitoring have not been verified on the actual device.
 
 The firmware's reported behavior or any observed automatic stop must not be treated as independently verified protection.
 

@@ -1,6 +1,7 @@
 package com.wheelchairdrivecontroller;
 
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -11,6 +12,8 @@ import static org.robolectric.Shadows.shadowOf;
 
 import android.os.Looper;
 import android.os.SystemClock;
+import android.bluetooth.BluetoothAdapter;
+import android.bluetooth.BluetoothManager;
 
 import com.wheelchairdrivecontroller.ble.SmoovBleController;
 import com.wheelchairdrivecontroller.ble.SmoovSignalMonitor;
@@ -19,7 +22,9 @@ import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.LooperMode;
 
@@ -109,6 +114,35 @@ public class SmoovSignalServiceTest {
         verify(ble, never()).wakeControlUnit32();
         verify(ble, never()).releaseSignalSession();
         verify(ble, never()).startControlEndpointProbe();
+    }
+
+    @Test
+    public void activeServicePublishesMeasurementsAndClearsFailedSamples() throws Exception {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                android.Manifest.permission.BLUETOOTH_CONNECT);
+        BluetoothManager manager = (BluetoothManager) service.getSystemService(android.content.Context.BLUETOOTH_SERVICE);
+        BluetoothAdapter adapter = manager.getAdapter();
+        shadowOf(adapter).setEnabled(true);
+        when(ble.isControlEndpointConnected()).thenReturn(true);
+        staticSet("active", true);
+        staticSet("current", service);
+        Field tick = SmoovSignalService.class.getDeclaredField("tick");
+        tick.setAccessible(true);
+        try {
+            ((Runnable) tick.get(service)).run();
+            ArgumentCaptor<SmoovBleController.SignalCallback> callback =
+                    ArgumentCaptor.forClass(SmoovBleController.SignalCallback.class);
+            verify(ble).readControlSignal(callback.capture());
+            callback.getValue().onSignal(-73);
+            assertEquals(Integer.valueOf(-73), SmoovSignalService.Companion.getRssi());
+            assertTrue(SmoovSignalService.Companion.isFresh());
+            callback.getValue().onSignalUnavailable("test failure");
+            assertFalse(SmoovSignalService.Companion.isFresh());
+            verify(ble, never()).stop32(true);
+        } finally {
+            staticSet("active", false);
+            staticSet("current", null);
+        }
     }
 
     @Test

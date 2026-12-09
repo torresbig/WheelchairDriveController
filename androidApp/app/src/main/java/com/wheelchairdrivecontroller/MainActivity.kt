@@ -135,19 +135,58 @@ class MainActivity : AppCompatActivity() {
     }
     private val batteryHandler = Handler(Looper.getMainLooper())
     private val signalUiHandler = Handler(Looper.getMainLooper())
+    private var signalUiGeneration = 0
+    private var displayedSignal: Int? = null
+    private var displayedSignalAt = -1L
+    private var displayedSignalError: String? = null
     private val signalUiTick = object : Runnable {
         override fun run() {
             if (!foreground || !::controller.isInitialized) return
+            val generation = ++signalUiGeneration
             updateSignalSettingsLabel()
             if (SmoovSignalService.active) {
+                displayedSignal = null
+                displayedSignalAt = -1
+                displayedSignalError = null
                 renderSignal(SmoovSignalService.rssi.takeIf { SmoovSignalService.isFresh() },
                     SmoovSignalService.status)
                 updateDriveControls()
-            } else if (SmoovSignalService.interrupted(this@MainActivity)) {
-                renderSignal(null, SmoovSignalService.status ?: getString(R.string.signal_interrupted))
-                updateDriveControls()
             } else {
-                findViewById<TextView>(R.id.tvControlSignal).setText(R.string.signal_disabled)
+                val interrupted = SmoovSignalService.interrupted(this@MainActivity)
+                val status = if (interrupted) {
+                    SmoovSignalService.status ?: getString(R.string.signal_interrupted)
+                } else getString(R.string.signal_disabled)
+                if (!controller.isControlEndpointConnected) {
+                    displayedSignal = null
+                    displayedSignalAt = -1
+                    displayedSignalError = null
+                }
+                renderSignal(displayedSignal.takeIf {
+                    SystemClock.elapsedRealtime() - displayedSignalAt in 0..20_000
+                }, listOfNotNull(status, displayedSignalError).joinToString("\n"))
+                if (interrupted) updateDriveControls()
+                if (controller.isControlEndpointConnected) {
+                    controller.readControlSignal(object : SmoovBleController.SignalCallback {
+                        private fun valid() = foreground && !SmoovSignalService.active &&
+                            generation == signalUiGeneration && controller.isControlEndpointConnected
+
+                        override fun onSignal(value: Int) {
+                            if (!valid()) return
+                            displayedSignal = value
+                            displayedSignalAt = SystemClock.elapsedRealtime()
+                            displayedSignalError = null
+                            renderSignal(value, status)
+                        }
+
+                        override fun onSignalUnavailable(reason: String) {
+                            if (!valid()) return
+                            displayedSignal = null
+                            displayedSignalAt = -1
+                            displayedSignalError = getString(R.string.signal_unavailable_reason, reason)
+                            renderSignal(null, "$status\n$displayedSignalError")
+                        }
+                    })
+                }
             }
             signalUiHandler.postDelayed(this, 5_000)
         }
@@ -2176,6 +2215,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         foreground = false
+        signalUiGeneration++
+        displayedSignal = null
+        displayedSignalAt = -1
+        displayedSignalError = null
         signalUiHandler.removeCallbacks(signalUiTick)
         batteryHandler.removeCallbacks(batteryPoll)
         batteryHandler.removeCallbacks(profilePoll)

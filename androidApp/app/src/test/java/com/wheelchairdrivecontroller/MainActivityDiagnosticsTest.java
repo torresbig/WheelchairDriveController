@@ -31,6 +31,7 @@ import androidx.appcompat.app.AlertDialog;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.mockito.ArgumentCaptor;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.android.controller.ActivityController;
@@ -69,7 +70,8 @@ public class MainActivityDiagnosticsTest {
         shadowOf(Looper.getMainLooper()).idle();
         assertEquals(activity.getString(R.string.signal_settings_off),
                 ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
-        assertEquals(activity.getString(R.string.signal_disabled),
+        assertEquals(activity.getString(R.string.signal_unavailable) + "\n"
+                        + activity.getString(R.string.signal_disabled),
                 ((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString());
         verify(controller, never()).readControlSignal(any());
         assertTrue(activity.findViewById(R.id.btnSignalMonitor).performClick());
@@ -111,11 +113,85 @@ public class MainActivityDiagnosticsTest {
             assertEquals(activity.getString(R.string.signal_settings_off),
                     ((Button) activity.findViewById(R.id.btnSignalMonitor)).getText().toString());
             shadowOf(Looper.getMainLooper()).idle();
-            assertEquals(activity.getString(R.string.signal_disabled),
+            assertEquals(activity.getString(R.string.signal_unavailable) + "\n"
+                            + activity.getString(R.string.signal_disabled),
                     ((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString());
         } finally {
             active.setBoolean(null, false);
             stopping.setBoolean(null, false);
+            lifecycle.destroy();
+        }
+    }
+
+    @Test
+    public void signalIsMeasuredWithoutEnablingAutomation() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        Field tickField = MainActivity.class.getDeclaredField("signalUiTick");
+        controllerField.setAccessible(true);
+        tickField.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        when(controller.isControlEndpointConnected()).thenReturn(true);
+        controllerField.set(activity, controller);
+        try {
+            ((Runnable) tickField.get(activity)).run();
+            ArgumentCaptor<SmoovBleController.SignalCallback> callback =
+                    ArgumentCaptor.forClass(SmoovBleController.SignalCallback.class);
+            verify(controller).readControlSignal(callback.capture());
+            callback.getValue().onSignal(-73);
+            assertEquals(activity.getString(R.string.signal_value, -73) + "\n"
+                            + activity.getString(R.string.signal_disabled),
+                    ((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString());
+            verify(controller, never()).stop32(anyBoolean());
+            verify(controller, never()).wakeControlUnit32();
+
+            callback.getValue().onSignalUnavailable("test failure");
+            assertTrue(((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString()
+                    .contains(activity.getString(R.string.signal_unavailable)));
+
+            when(controller.isControlEndpointConnected()).thenReturn(false);
+            ((Runnable) tickField.get(activity)).run();
+            callback.getValue().onSignal(-60);
+            assertTrue(((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString()
+                    .contains(activity.getString(R.string.signal_unavailable)));
+        } finally {
+            controllerField.set(activity, original);
+            lifecycle.destroy();
+        }
+    }
+
+    @Test
+    public void activeMonitoringUsesServiceMeasurementsWithoutAnotherRead() throws Exception {
+        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
+        MainActivity activity = lifecycle.get();
+        Field controllerField = MainActivity.class.getDeclaredField("controller");
+        Field tickField = MainActivity.class.getDeclaredField("signalUiTick");
+        Field active = SmoovSignalService.class.getDeclaredField("active");
+        Field rssi = SmoovSignalService.class.getDeclaredField("rssi");
+        Field rssiAt = SmoovSignalService.class.getDeclaredField("rssiAt");
+        controllerField.setAccessible(true);
+        tickField.setAccessible(true);
+        active.setAccessible(true);
+        rssi.setAccessible(true);
+        rssiAt.setAccessible(true);
+        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
+        SmoovBleController controller = mock(SmoovBleController.class);
+        controllerField.set(activity, controller);
+        try {
+            active.setBoolean(null, true);
+            rssi.set(null, -68);
+            rssiAt.setLong(null, android.os.SystemClock.elapsedRealtime());
+            ((Runnable) tickField.get(activity)).run();
+            assertTrue(((TextView) activity.findViewById(R.id.tvControlSignal)).getText().toString()
+                    .contains(activity.getString(R.string.signal_value, -68)));
+            verify(controller, never()).readControlSignal(any());
+        } finally {
+            active.setBoolean(null, false);
+            rssi.set(null, null);
+            rssiAt.setLong(null, -1);
+            controllerField.set(activity, original);
             lifecycle.destroy();
         }
     }

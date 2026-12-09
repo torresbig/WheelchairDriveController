@@ -61,7 +61,7 @@
         android:id="@+id/tvControlSignal"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="@string/signal_disabled"
+        android:text="@string/signal_unavailable"
         android:textColor="#D0DBE2"
         android:textSize="14sp" />
 
