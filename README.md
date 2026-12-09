@@ -11,7 +11,7 @@ Die Idee ist einstanden, da meine Hardware-Fernbedieung des Smoovs defekt war un
 - Sprachsteuerung übers Handy
 - Steuerung über M5Stack Dial (ESP32-S3)
   
-
+---
 > **Wichtiger Sicherheitshinweis vorab:** Diese App ist **nicht sicherheitszertifiziert**. Der Kurzstopp ist **kein Not-Aus**. Tests nur in der Werkstatt: Der Antrieb darf nicht am Rollstuhl montiert sein und muss auf einem gesicherten Ständer stehen. Der physische Ein-/Ausschalter und lösbare Kabelverbindungen müssen erreichbar sein. Siehe die Sicherheitsregeln weiter unten.
 
 ---
