@@ -1,0 +1,684 @@
+# Feature- und Erweiterungsplanung – WheelchairDriveController
+
+> **Zweck:** Diese Datei beschreibt zukünftige Funktionen und technische Erweiterungen der Android-App. Sie ist eine eigenständige Feature-Roadmap und ergänzt keine bestehende Design- oder UI-Planung.
+>
+> **Arbeitsmodus:** Zunächst planen und technisch prüfen. Noch keine der nachfolgenden Funktionen gilt durch diese Datei als implementiert oder freigegeben.
+>
+> **Projekt:** WheelchairDriveController – experimentelle Android-App zur Steuerung eines Alber SMOOV One über Bluetooth Low Energy (BLE/GATT).
+
+---
+
+## 1. Verbindliche Projektgrundlagen
+
+### 1.1 Bekannte Architektur aus dem aktuellen Repository
+
+Die Planung muss auf der vorhandenen Implementierung aufbauen und darf keine parallele BLE- oder Steuerungsarchitektur einführen.
+
+Bekannte Komponenten:
+
+| Komponente | Aktuelle Verantwortung | Relevanz für Erweiterungen |
+|---|---|---|
+| `MainActivity.kt` | Cockpit, Setup-Assistent, Einstellungen, Navigation und UI-Callbacks | Steuerungsoberfläche, Display-Verhalten, Sprach- und Tastenbedienung, GPS-Anzeige |
+| `SmoovBleController.java` | BLE/GATT, verschlüsselte Sessions, Schreibwarteschlange, Pairing und Reconnect | Bestehende SMOOV-Daten und Steuerbefehle weiterverwenden |
+| `SmoovControlUnitSession.java` | CU-Session, Initialisierung, Polling und Bestätigungen | Datenverfügbarkeit und Bestätigung von Befehlen prüfen |
+| `SmoovSignalService.kt` | Bereits vorhandener Foreground Service für experimentelle Signalüberwachung und Wiederverbindungsverhalten | Bestehende Service-Architektur prüfen; nicht ungeprüft einen zweiten BLE-Service aufbauen |
+| `SmoovKeyStore.java` | Verschlüsselte Speicherung von Geräteadressen, Schlüsseln und Profilen | Keine Fahrten- oder Standortdaten unüberlegt in den Geräteschlüsselspeicher aufnehmen |
+
+Weitere bestätigte Projektmerkmale:
+
+- Android-App mit Kotlin und Java.
+- `minSdk 23`, aktuell `targetSdk 34` und `compileSdk 34`.
+- BLE-Kommunikation über GATT.
+- Der Controller stellt bereits Callbacks für Akkustände von Power Unit (PU) und Control Unit (CU), Geschwindigkeitswerte sowie aktuelle Geräte-/Profilwerte bereit.
+- Die Cockpit-Geschwindigkeit wird bereits aus SMOOV-Daten gespeist.
+- Der Akku wird in der aktuellen Activity regelmäßig abgefragt.
+- Ein Foreground Service mit Typ `connectedDevice` existiert bereits für die experimentelle Signalüberwachung.
+
+**Vor jeder Implementierung:** Aktuellen Quellcode, Ressourcen, Berechtigungen, Callback-Semantik und Tests erneut prüfen. Die obige Übersicht ist ein Architektur-Einstieg, keine vollständige Codeanalyse.
+
+### 1.2 Sicherheitsgrundsätze – gelten für alle Features
+
+Diese App ist experimentell und nicht sicherheitszertifiziert. Der vorhandene Kurzstopp ist ausdrücklich **kein Not-Aus**. Kein neues Feature darf den Eindruck erwecken, die App sei ein zertifiziertes Sicherheits- oder Notfallsystem.
+
+Verbindliche Leitlinien:
+
+1. Der manuelle Stopp muss in der Steuerungsoberfläche jederzeit möglichst direkt erreichbar bleiben.
+2. Sprachsteuerung, GPS, Karten, Fahrtenbuch und Komfortfunktionen dürfen die manuelle Steuerung nicht blockieren oder verzögern.
+3. Neue Hintergrundaufgaben dürfen keine BLE-Schreibwarteschlange blockieren und keine zeitkritischen Steuerbefehle verzögern.
+4. Bei unklarem Verbindungs-, Geräte- oder Bewegungsstatus keine automatischen Fahr- oder Geschwindigkeitsbefehle auslösen.
+5. Keine autonome Fahrt und keine automatische Navigation durch Ansteuerung des Motors implementieren.
+6. Ein fehlgeschlagener, nicht bestätigter oder verspäteter Stopp darf niemals als erfolgreicher Stopp dargestellt werden.
+7. Keine sicherheitsrelevante Funktion allein auf GPS, RSSI, Spracherkennung oder Android-Hintergrundverhalten stützen.
+8. Neue Funktionen müssen einzeln deaktivierbar sein, soweit dies fachlich sinnvoll ist.
+9. Gerätegeheimnisse, QR-Inhalte, Schlüssel, MAC-Adressen und sensible Rohdaten dürfen nicht in Logs oder öffentlichen Dokumentationen landen.
+
+**Testgrenze:** Bis zu einer gesonderten, belastbaren Sicherheitsbewertung ausschließlich auf einem gesicherten Werkstattaufbau testen. Niemals mit einer Person im Rollstuhl oder mit am Rollstuhl montiertem Antrieb testen. Physische Abschaltmöglichkeit und Trennmöglichkeit müssen erreichbar sein.
+
+---
+
+## 2. Priorisierung und Ausbaustufen
+
+| Priorität | Bereich | Einordnung |
+|---|---|---|
+| P0 | Manuelle Bedienbarkeit und Sicherheitskonzept | Voraussetzung für alle weiteren Funktionen |
+| P1 | Display während aktiver Fahrt wach halten | Nahe liegende Bedienungsverbesserung |
+| P1 | Android-Energie- und Hintergrundverhalten / BLE-Stabilität | Grundlage für zuverlässigen Betrieb |
+| P1 | Physische Lautstärketasten | Komfortfunktion mit klaren Android-Grenzen |
+| P1 | Sprachsteuerung | Optionale zusätzliche Bedienmöglichkeit, sicherheitskritisch zu prüfen |
+| P2 | Fahrtenbuch mit SMOOV-Daten und Akkuwerten | Eigenständiges Statistikmodul |
+| P2 | Optionales GPS, Streckenaufzeichnung und Geschwindigkeitsvergleich | Erweiterung des Fahrtenbuchs und Cockpits |
+| P3 | Wheelmap-/Barrierefreiheitsnavigation | Langfristige Vision, zunächst nur Informationsnavigation |
+| P3 | Hinderniskarte und gemeinschaftliche Gefahrenstellen | Langfristige Erweiterung der Kartendaten |
+
+Die Prioritäten sind eine vorgeschlagene Reihenfolge, keine bereits bestätigte Umsetzungsfreigabe. Sicherheits- und API-Prüfungen können die Reihenfolge verändern.
+
+---
+
+## 3. Display während aktiver Fahrt eingeschaltet halten
+
+**Ziel:** Während einer aktiven Fahrt soll das Display nicht automatisch ausgehen. Der Nutzer soll den manuellen Stopp jederzeit unmittelbar erreichen können.
+
+### Anforderungen
+
+- Display-Wachhalten nur aktivieren, wenn die App im Cockpit sichtbar ist und eine aktive Fahrt zuverlässig erkannt wird.
+- Eine aktive Fahrt darf nicht allein aus einer bestehenden Bluetooth-Verbindung abgeleitet werden.
+- Als Bewegungsindikator zunächst die tatsächlich gelieferten SMOOV-Geschwindigkeits-/Statuswerte untersuchen.
+- Bei Geschwindigkeit gleich null bzw. bestätigtem Stillstand das normale Android-Verhalten wiederherstellen, sofern keine andere aktive Bedienanforderung besteht.
+- Bei Verbindungsverlust, Wechsel aus dem Cockpit oder Ende der Fahrt den Wachhalte-Zustand sauber zurücksetzen.
+- Keine dauerhafte Display-Aktivierung nur aufgrund einer verbundenen, aber stillstehenden Antriebseinheit.
+- Manueller Stopp bleibt auf der Steuerungsoberfläche sichtbar und erreichbar.
+
+### Technischer Ansatz
+
+- Android `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON` bzw. eine gleichwertige Lifecycle-sichere Lösung prüfen.
+- Aktivierung und Deaktivierung zentral über den tatsächlichen UI-/Fahrzustand steuern.
+- Keine unkontrollierten Änderungen an systemweiten Display-Timeout-Einstellungen.
+- Lifecycle-Fälle berücksichtigen: Activity-Neustart, App-Wechsel, Rotation falls unterstützt, Disconnect und Rückkehr ins Cockpit.
+
+### Akzeptanzkriterien
+
+- Bei erkannter Bewegung bleibt das Display im Cockpit eingeschaltet.
+- Bei Stillstand und beendeter Fahrt wird die normale Display-Timeout-Regel wieder zugelassen.
+- Bei Verbindungsabbruch bleibt kein verwaister Wachhalte-Zustand aktiv.
+- Der Stopp-Button wird durch die Funktion nicht verdeckt oder deaktiviert.
+- Verhalten auf realen Android-Geräten prüfen.
+
+---
+
+## 4. Android-Energieverwaltung und stabile BLE-Verbindung
+
+**Ziel:** Android oder herstellerspezifische Energiesparfunktionen sollen die App nicht unbemerkt beenden oder ihre notwendige Hintergrundkommunikation unerwartet einschränken.
+
+### Anforderungen
+
+- Prüfen, ob die App von Akkuoptimierung betroffen ist.
+- In der App verständlich erklären, weshalb uneingeschränkte Hintergrundausführung für den gewünschten Betrieb relevant sein kann.
+- Nutzer über einen Button zu einer geeigneten Android-Systemeinstellung führen.
+- Nach Rückkehr aus den Systemeinstellungen den Status erneut prüfen und verständlich anzeigen.
+- Anleitung in den Einstellungen jederzeit erneut aufrufbar machen.
+- Herstellerabhängige Sonderregeln (z. B. Autostart- oder Hintergrundlimits) berücksichtigen, soweit sie zuverlässig erkannt werden können.
+- Keine Systemeinstellung ohne ausdrückliche Nutzeraktion ändern.
+- Wenn die Einstellung nicht verfügbar oder nicht erteilt ist, den eingeschränkten Betriebszustand klar erklären.
+
+### Technischer Ansatz / Prüfaufgaben
+
+1. Bestehenden `SmoovSignalService` und seine Rolle als Foreground Service analysieren.
+2. Prüfen, welche BLE-Arbeit aktuell an die Activity gebunden ist und was bei App-Wechsel, Display-Aus und Prozess-Neustart passiert.
+3. Prüfen, ob der bestehende Service erweitert werden kann oder ein klar abgegrenzter Verbindungsdienst nötig ist.
+4. Android Foreground-Service-Regeln für `connectedDevice`, aktuelle Ziel-SDK-Version und neuere Android-Versionen prüfen.
+5. Androids Akkuoptimierungsstatus über die vorgesehenen APIs prüfen; ggf. Intent zu den Systemdialogen/-einstellungen verwenden.
+6. Keine pauschale Behauptung, dass das Deaktivieren der Akkuoptimierung jede Verbindung stabil hält.
+7. Reconnect- und Verbindungs-Watchdog-Verhalten mit der bestehenden BLE-Implementierung abstimmen.
+8. Service-Neustart, Bluetooth-Aus/Ein, Berechtigungsentzug, Prozess-Kill und manuelles Trennen testen.
+
+### Akzeptanzkriterien
+
+- Die App erklärt verständlich, welche Einstellung geprüft werden soll und warum.
+- Systemdialog/Systemeinstellung wird nur durch Nutzeraktion geöffnet.
+- Der Status wird nach Rückkehr neu bewertet.
+- Ein fehlender Sonderzugriff führt zu einer verständlichen Einschränkungsmeldung, nicht zu einem Absturz.
+- BLE-Wiederverbindung und bestehende Signalüberwachung funktionieren weiterhin.
+- Keine doppelte Controller-Instanz und keine konkurrierenden GATT-Verbindungen entstehen.
+
+---
+
+## 5. Steuerung über physische Smartphone-Tasten
+
+**Ziel:** Optionale Bedienung über Lautstärketasten, damit grundlegende Aktionen auch ohne Touch-Eingabe erreichbar sind.
+
+### Gewünschte Belegung (Vorschlag)
+
+- Lauter: Geschwindigkeit erhöhen.
+- Leiser: Geschwindigkeit reduzieren.
+- Power-Taste: nur technische Machbarkeit und Android-Grenzen dokumentieren; keine feste Funktion voraussetzen.
+
+### Android-Einschränkungen
+
+- Lautstärketasten lassen sich in der Regel nur dann zuverlässig innerhalb der App behandeln, wenn die Activity im Vordergrund ist und die entsprechenden Key-Events erhält.
+- Verhalten bei gesperrtem Display, im Hintergrund oder bei anderen aktiven Apps ist nicht garantiert.
+- Die Power-Taste ist für normale Apps nicht frei belegbar. Android reserviert sie für Systemfunktionen; eine normale App kann sie nicht als eigenen Not-Stopp umdefinieren.
+- Keine Accessibility-Service- oder Geräteadministrator-Tricks als vermeintliche Lösung verwenden, ohne einen legitimen, geprüften Anwendungsfall und klare Nutzerzustimmung.
+
+### Umsetzungsvorgaben
+
+- Funktion über Einstellungen aktivierbar/deaktivierbar.
+- Tastenbelegung und Verhalten bei kurzem/langem Drücken eindeutig festlegen.
+- Keine unbeabsichtigte Mehrfachauslösung durch Key-Repeat.
+- Geschwindigkeitsschritte müssen dieselben validierten Controller-Befehle wie die vorhandenen UI-Tasten verwenden.
+- Tastensteuerung darf niemals den manuellen Stopp-Button ersetzen.
+- Prüfen, ob Lautstärketasten während aktiver Steuerung die Medien-/Klingellautstärke beeinflussen oder bewusst abgefangen werden sollen.
+
+### Akzeptanzkriterien
+
+- Im Vordergrund funktionieren die aktivierten Lautstärketasten wie dokumentiert.
+- Bei deaktivierter Funktion bleibt das bisherige Android-Verhalten erhalten.
+- Power-Taste wird nicht als verfügbarer Not-Aus beworben.
+- Steuerbefehle werden nicht doppelt ausgelöst.
+
+---
+
+## 6. Optionale Sprachsteuerung
+
+**Ziel:** Die App erhält eine zuschaltbare Sprachsteuerung mit zunächst genau drei Befehlen. Sie ist eine zusätzliche Eingabemöglichkeit und niemals die einzige Möglichkeit, den Antrieb anzuhalten.
+
+### Befehle – Standardumfang
+
+| Sprachbefehl | Gewünschte Aktion |
+|---|---|
+| „Schneller“ | Einen definierten Geschwindigkeitsschritt erhöhen |
+| „Langsamer“ | Einen definierten Geschwindigkeitsschritt reduzieren |
+| „Stopp“ | Vorhandene Stopp-Funktion auslösen |
+
+Weitere Befehle sind zunächst nicht Teil des Umfangs.
+
+### Bedienung und Aktivierung
+
+- Eigener gut erreichbarer Aktivieren/Deaktivieren-Button direkt in der Steuerungsoberfläche.
+- Sprachsteuerung ist standardmäßig deaktiviert.
+- Zusätzlich eine ausdrücklich aktivierbare Einstellung für dauerhaft aktivierte Sprachsteuerung anbieten.
+- Aktivierungszustand jederzeit eindeutig anzeigen (z. B. Mikrofon-Symbol plus Text/Status).
+- Berechtigung und tatsächlichen Erkennungsstatus getrennt darstellen.
+- Bei fehlender Berechtigung, nicht verfügbarer Spracherkennung oder Fehlern klar informieren.
+- Aktivierung darf nicht unbemerkt verloren gehen.
+- Beim ersten Aktivieren Sicherheitshinweis anzeigen; in den Einstellungen erneut aufrufbar machen.
+
+### Sicherheitshinweis – verbindlicher Inhalt
+
+Vor der ersten Nutzung deutlich darauf hinweisen:
+
+- Das Smartphone muss eingeschaltet und das Display aktiv bleiben.
+- Das Smartphone muss jederzeit direkt bedienbar sein.
+- Der manuelle Stopp-Button muss jederzeit unmittelbar erreichbar bleiben.
+- Sprachsteuerung ist nur eine zusätzliche Bedienhilfe.
+- Der Nutzer darf sich niemals ausschließlich auf die Spracherkennung verlassen.
+- Hintergrundgeräusche, falsche Erkennung, Mikrofonprobleme, Android-Einschränkungen oder Verbindungsprobleme können die Sprachsteuerung beeinträchtigen.
+
+### Technische Prüfaufgaben
+
+1. Geeignete Android-Spracherkennung prüfen (z. B. `SpeechRecognizer` oder eine andere passende API).
+2. Offline-Fähigkeit, Netzwerkabhängigkeit, Latenz, Gerätekompatibilität und Datenschutz untersuchen.
+3. Android-Hintergrund- und Mikrofonregeln für die Ziel-SDK-Version berücksichtigen.
+4. Dauerhafte Erkennung nicht als garantiert verfügbar annehmen; ggf. nur solange die App sichtbar und das Display aktiv ist.
+5. Erkennungsschwelle, erlaubte Befehle und Fehlertoleranz definieren.
+6. Mehrdeutige oder unvollständige Erkennung darf keinen Fahrbefehl auslösen.
+7. „Stopp“ muss bei gültiger Erkennung Vorrang vor allen anderen erkannten Befehlen erhalten.
+8. Doppelte Erkennung desselben Sprachereignisses verhindern.
+9. Keine Sprachaufzeichnung dauerhaft speichern. Verarbeitung und Datenübertragung transparent machen.
+10. Sprachverarbeitung darf keine BLE-Steuerbefehle direkt parallel versenden, sondern muss über eine kontrollierte zentrale Befehlslogik laufen.
+
+### Kritische Sicherheitsentscheidung
+
+Die vorhandene Stopp-Funktion ist kein zertifizierter Not-Aus. Die Sprachfunktion darf sie nicht als solchen bezeichnen. Vor Implementierung muss geklärt werden, welche vorhandene Stopp-Aktion fachlich gemeint ist, wie ihre Ausführung bestätigt wird und wie bei fehlender Bestätigung reagiert wird.
+
+### Akzeptanzkriterien
+
+- Nur die drei freigegebenen Befehle werden verarbeitet.
+- Sprachsteuerung ist standardmäßig aus.
+- Aktivierung und Deaktivierung sind jederzeit sichtbar und kontrollierbar.
+- Ungültige/unsichere Erkennung löst keine Aktion aus.
+- Manuelle Bedienung bleibt jederzeit möglich.
+- Bei Fehlern wird die Sprachsteuerung als nicht verfügbar angezeigt, ohne die manuelle Steuerung zu beeinträchtigen.
+
+---
+
+## 7. Fahrtenbuch – automatische Fahrtaufzeichnung
+
+**Ziel:** Ein eigenes Modul zeichnet einzelne Nutzungsfahrten auf und erstellt nachvollziehbare Statistiken.
+
+### Aktivierung und Navigation
+
+- Eigener Menüpunkt „Fahrtenbuch“.
+- Fahrtenbuch in den Einstellungen vollständig aktivierbar/deaktivierbar.
+- Aufzeichnung standardmäßig nicht ohne bewusste Aktivierung beginnen.
+- GPS-Aufzeichnung separat und optional aktivierbar.
+- Fahrtenbuch ohne GPS nutzbar.
+- Bei deaktiviertem Fahrtenbuch keine neuen Fahrtdaten sammeln.
+- Datenübersicht mit Einzelfahrten und aggregierten Statistiken.
+
+### Fahrtbeginn und Fahrtende
+
+- Fahrtbeginn/-ende anhand geeigneter SMOOV-Bewegungs-/Statusdaten erkennen.
+- Eine reine BLE-Verbindung darf nicht als Fahrt gelten.
+- Schwellenwerte und Mindestdauer gegen Messrauschen und kurze Geschwindigkeitsspitzen definieren.
+- Kurze Stopps innerhalb einer Fahrt von einem Fahrtende unterscheiden.
+- Verhalten bei Bluetooth-Abbruch, App-Neustart, Prozess-Kill und Akkuverlust festlegen.
+- Unvollständige Fahrten kennzeichnen, nicht stillschweigend als vollständig speichern.
+
+### Daten pro Fahrt
+
+| Feld | Beschreibung |
+|---|---|
+| Startzeit / Endzeit | Zeitstempel der Fahrt |
+| Nutzungsdauer | Gesamtdauer der Fahrt |
+| Bewegungsdauer | Zeit mit erkannter Bewegung |
+| Strecke | Aus SMOOV-Daten abgeleitete Strecke, falls ausreichend genaue Geschwindigkeitsdaten vorliegen |
+| Durchschnittsgeschwindigkeit | Auf definierter Basis berechnen |
+| Höchstgeschwindigkeit | Höchster plausibler Messwert |
+| Fahrmodus / Profil | Während der Fahrt verwendete Profile; Änderungen zeitlich berücksichtigen |
+| Stopps | Anzahl erkannter Stopps innerhalb der Fahrt |
+| Längster Fahrabschnitt | Längster Abschnitt ohne erkannten Stopp |
+| Akku PU | Ladezustand zu Beginn und Ende |
+| Akku CU | Ladezustand zu Beginn und Ende, sofern vorhanden |
+| Akkuverbrauch | Differenz der plausiblen Ladezustände |
+| GPS-Daten | Nur bei aktivierter GPS-Aufzeichnung |
+| Datenqualität | Kennzeichnung fehlender, lückenhafter oder unzuverlässiger Messwerte |
+
+### Statistische Übersichten
+
+- Gesamte Fahrtenanzahl.
+- Gesamte Nutzungsdauer und Bewegungsdauer.
+- Gesamtkilometer.
+- Durchschnittliche und maximale Geschwindigkeit.
+- Durchschnittliche Streckenlänge.
+- Längste Fahrt und längster zusammenhängender Fahrabschnitt.
+- Durchschnittliche Anzahl der Stopps.
+- Verteilung der verwendeten Fahrprofile.
+- Akkuverbrauch pro Fahrt und pro Kilometer, sofern Daten belastbar sind.
+- Zeiträume: Woche, Monat und Jahr.
+- Vergleiche zwischen Fahrprofilen und Geschwindigkeitsbereichen, sofern genügend Daten vorliegen.
+
+### Technische Anforderungen
+
+- Eigenständiges Modul mit klarer Trennung von UI, Datenerfassung, Berechnung und Persistenz.
+- Lokale Datenbank (Room/SQLite prüfen; vorhandene Persistenz-/Dependency-Struktur vorher analysieren).
+- Datenmodell versionierbar und migrationsfähig aufbauen.
+- Erfasste Rohmesswerte und daraus berechnete Kennzahlen logisch trennen.
+- Zeitmessung möglichst monoton und gegen Systemzeitänderungen robust gestalten.
+- Keine Messwerte erfinden oder Lücken stillschweigend interpolieren.
+- Export (CSV/PDF) als spätere Erweiterung vormerken, nicht als Voraussetzung für Version 1.
+
+### Akzeptanzkriterien
+
+- Fahrten beginnen und enden nachvollziehbar.
+- Eine Verbindung im Stillstand erzeugt keine Fahrt.
+- Stopps innerhalb einer Fahrt werden konsistent behandelt.
+- Unvollständige Datensätze sind erkennbar.
+- Deaktivierung verhindert neue Aufzeichnungen.
+- Bereits gespeicherte Fahrten werden durch Deaktivierung nicht ungewollt gelöscht.
+
+---
+
+## 8. Akku- und Verbrauchsanalyse
+
+**Ziel:** Akkuverhalten und Reichweite auf Basis der vom SMOOV gelieferten Werte auswerten.
+
+### Erfassung
+
+- Ladezustand der Power Unit (PU) zu Fahrtbeginn und -ende.
+- Ladezustand der Control Unit (CU), sofern verfügbar und für die Auswertung sinnvoll.
+- Zwischenwerte während der Fahrt in angemessenen Intervallen erfassen.
+- Datenqualität und Zeitstempel speichern.
+- Bestehendes Akku-Polling prüfen und nicht unnötig zusätzliche BLE-Abfragen erzeugen.
+
+### Kennzahlen
+
+- Verbrauch in Prozentpunkten pro Fahrt.
+- Verbrauch pro Kilometer, wenn Streckenwert belastbar ist.
+- Verbrauch pro Stunde Bewegungszeit.
+- Verbrauch in Relation zu Fahrprofil und Geschwindigkeit.
+- Langfristige Entwicklung über mehrere Fahrten.
+- Optionale Reichweitenschätzung aus historischen Fahrten.
+
+### Regeln
+
+- PU- und CU-Akku strikt getrennt behandeln.
+- Prozentdifferenz nicht mit tatsächlich verbrauchten Wattstunden gleichsetzen.
+- Akkuwerte können springen, verzögert aktualisiert werden oder fehlen. Plausibilitätsprüfung und Kennzeichnung vorsehen.
+- Reichweitenschätzungen als Schätzung kennzeichnen und nur bei ausreichender Datenbasis anzeigen.
+- Keine Reichweitenzusage oder sicherheitsrelevante Warnung allein aus historischen Durchschnittswerten ableiten.
+
+---
+
+## 9. Optionales GPS-Modul
+
+**Ziel:** GPS ergänzt das Fahrtenbuch und kann unabhängig davon für den Geschwindigkeitsvergleich in der Steuerungsoberfläche verwendet werden.
+
+### Aktivierung und Datenschutz
+
+- GPS ist optional und standardmäßig nicht Voraussetzung für das Fahrtenbuch.
+- GPS separat in den Einstellungen aktivierbar/deaktivierbar.
+- Standortberechtigung erst dann anfragen, wenn der Nutzer die GPS-Funktion bewusst einschaltet.
+- Zweck der Standortverarbeitung verständlich erklären.
+- GPS-Strecken nur speichern, wenn der Nutzer die Streckenaufzeichnung aktiviert hat.
+- Standortdaten lokal halten, solange kein ausdrücklich gewünschter Export oder eine spätere Synchronisierung existiert.
+- Löschmöglichkeit für einzelne Fahrten und alle GPS-Strecken vorsehen.
+- Hintergrund-Standortberechtigung nur beantragen, falls ein klar begründeter, tatsächlich notwendiger Anwendungsfall und die Android-Richtlinien dies erlauben.
+
+### GPS-Geschwindigkeit im Cockpit
+
+Die bestehende SMOOV-Geschwindigkeit bleibt die primäre Anzeige.
+
+Unterhalb der bisherigen km/h-Anzeige soll bei aktiviertem und ausreichend zuverlässigem GPS eine kleinere zweite Anzeige erscheinen:
+
+- „GPS: x,x km/h“
+- Optional darunter oder in einer Detailansicht: Differenz zur SMOOV-Anzeige.
+- Ohne GPS oder ohne zuverlässigen Fix keine GPS-Zahl anzeigen; stattdessen keinen irreführenden Wert darstellen.
+- GPS darf die SMOOV-Anzeige weder ersetzen noch verzögern.
+
+### Geschwindigkeitsvergleich
+
+- SMOOV-Geschwindigkeit und GPS-Geschwindigkeit mit Zeitstempeln erfassen.
+- Einheiten vereinheitlichen.
+- Nur zeitlich ausreichend nahe Messwerte vergleichen.
+- GPS-Genauigkeit, Geschwindigkeitsschwankungen und schlechte Empfangslage berücksichtigen.
+- Bei Stillstand und niedrigen Geschwindigkeiten besondere Filterung vorsehen.
+- Differenz sowohl absolut (km/h) als auch relativ (%) berechnen, sofern sinnvoll.
+- Durchschnittliche Abweichung pro Fahrt und über mehrere Fahrten auswerten.
+- Ungültige GPS-Messwerte aus der Statistik ausschließen und Datenlücken sichtbar halten.
+
+### Technische Prüfaufgaben
+
+- Android Location APIs und Berechtigungsmodell passend zur Ziel-SDK-Version prüfen.
+- GPS-/GNSS-Updates nicht häufiger als nötig anfordern.
+- Akkuverbrauch messen.
+- Genauigkeit, Zeitstempel und Geschwindigkeit des Location-Fixes prüfen.
+- Filterung gegen GPS-Ausreißer entwickeln und mit realen Messdaten validieren.
+- Prüfen, ob ein Foreground Service vom Typ `location` tatsächlich erforderlich ist; Manifest, Laufzeitberechtigungen und Android-Versionen entsprechend berücksichtigen.
+
+### Akzeptanzkriterien
+
+- Ohne GPS-Berechtigung funktioniert die restliche App unverändert.
+- GPS kann jederzeit deaktiviert werden.
+- SMOOV-Geschwindigkeit bleibt unabhängig von GPS verfügbar.
+- Ungültige oder veraltete GPS-Werte werden nicht als aktuelle Geschwindigkeit ausgegeben.
+- Vergleichsstatistiken berücksichtigen nur valide Messpaare.
+
+---
+
+## 10. GPS-Strecken auf Karten darstellen
+
+**Ziel:** Eine aufgezeichnete Fahrt soll nachträglich auf einer Karte als Route sichtbar sein.
+
+### Funktionsumfang
+
+- GPS-Punkte einer Fahrt in zeitlicher Reihenfolge speichern.
+- Strecke in einer Kartenansicht darstellen.
+- Einzelne Fahrt aus dem Fahrtenbuch öffnen.
+- Start- und Endpunkt optional anzeigen.
+- Bei GPS-Lücken keine künstlich gerade Verbindung als tatsächlich gefahrene Strecke ausgeben; Lücken kenntlich machen.
+- Kartenansicht ohne GPS-Daten nicht anzeigen bzw. verständlich erklären, dass keine Route aufgezeichnet wurde.
+- Kartenanbieter, Nutzungsbedingungen, Offline-Verfügbarkeit, Kosten und Datenschutz vor Auswahl prüfen.
+
+### Daten- und Datenschutzregeln
+
+- Standortverlauf ist besonders sensibel.
+- Keine automatische Veröffentlichung oder Übertragung.
+- Export und Teilen nur nach expliziter Nutzeraktion.
+- Einzelne GPS-Punkte und komplette Routen müssen löschbar sein.
+- Aufbewahrungsdauer und Datenbankgröße berücksichtigen.
+
+---
+
+## 11. Langfristige Vision: Barrierefreiheitsnavigation (Wheelmap / OpenStreetMap)
+
+**Status:** Langfristige Rechercheidee, kein Bestandteil der ersten Implementierungsphase.
+
+**Ziel:** Der Nutzer kann nach barrierefreien Orten suchen, beispielsweise nach der nächsten rollstuhlgerechten Toilette.
+
+### Denkbarer Ablauf
+
+1. Nutzer startet die Funktion bewusst.
+2. App ermittelt – mit Standortfreigabe – die aktuelle Position.
+3. App sucht barrierefreie Ziele in der Umgebung.
+4. Datenqualität und Barrierefreiheitsmerkmale werden angezeigt.
+5. Nutzer wählt ein Ziel.
+6. Eine geeignete Fußgänger-/Rollstuhlroute wird berechnet und als Orientierung angezeigt bzw. angesagt.
+
+### Datenquellen prüfen
+
+- Wheelmap und die dahinterliegenden OpenStreetMap-Daten.
+- Verfügbarkeit, Lizenz, API-Zugang, Rate Limits, Datenfelder und Nutzungsbedingungen.
+- Alternative oder ergänzende OpenStreetMap-Abfragen.
+- Routing-Anbieter mit expliziter Rollstuhl-/Barrierefreiheitsunterstützung.
+- Datenqualität und Aktualität der Toiletten-/Zugangsinformationen.
+
+Keine API-Verfügbarkeit oder kostenlose Nutzung voraussetzen. Vor Implementierung eine aktuelle Recherche und einen technischen Prototyp durchführen.
+
+### Harte Sicherheitsgrenze
+
+- Navigation zunächst ausschließlich informativ: Karte, Richtung, Entfernung und Sprachausgabe.
+- **Keine automatische Motorsteuerung, kein selbstständiges Beschleunigen und keine autonome Fahrt zum Ziel.**
+- Die App darf keine Fahrtrichtung direkt in SMOOV-Fahrbefehle umsetzen.
+- Die Navigation ersetzt keine Prüfung der tatsächlichen Wegbeschaffenheit vor Ort.
+
+---
+
+## 12. Langfristige Vision: Hindernis- und Gefahrenstellenkarte
+
+**Status:** Zukunftsidee, zunächst nur Datenmodell und UX-Konzept recherchieren.
+
+### Denkbare Funktionen
+
+- Hindernis an aktueller GPS-Position eintragen.
+- Hindernis nachträglich entlang einer aufgezeichneten Route markieren.
+- Kategorien:
+  - Hoher Bordstein / fehlende Absenkung
+  - Schlagloch / beschädigter Weg
+  - Baustelle / Sperrung
+  - Zu schmaler Weg
+  - Steile Rampe
+  - Sonstiges Hindernis
+- Freitext, Foto und Zeitstempel optional ergänzen.
+- Meldungen auf der Karte anzeigen.
+- Meldungen als veraltet markieren oder nach einer Prüfung bestätigen.
+- Später gemeinschaftliche Meldungen anderer Nutzer berücksichtigen.
+
+### Qualitäts- und Datenschutzregeln
+
+- Keine automatische Veröffentlichung.
+- Standort und Foto nur mit ausdrücklicher Nutzeraktion speichern/teilen.
+- Meldungen brauchen Zeitstempel und Status, da Hindernisse temporär sein können.
+- Falsche, doppelte und veraltete Meldungen berücksichtigen.
+- Keine gefährliche Umleitung automatisch empfehlen, wenn die Barrierefreiheit der Alternative nicht belastbar bekannt ist.
+- Community-Funktion, Backend und Moderation sind separate spätere Entscheidungen.
+
+---
+
+## 13. Gemeinsame Architektur- und Implementierungsregeln
+
+### 13.1 Steuerungslogik zentral halten
+
+- Alle Eingabekanäle (Touch, Lautstärketasten, Sprache) müssen dieselbe zentrale Steuerungslogik verwenden.
+- Keine parallelen direkten BLE-Schreibpfade aus UI-Callbacks, Sprachdiensten oder GPS-Modulen.
+- Vorhandene Controller-Methoden und Schreibwarteschlange weiterverwenden.
+- Stopp- und Geschwindigkeitsbefehle müssen hinsichtlich Zustand, Bereitschaft und Bestätigung geprüft werden.
+- Mess-/Statistikfunktionen dürfen keine zeitkritischen Steuerbefehle blockieren.
+
+### 13.2 Dienste und Lifecycle
+
+- Bestehenden `SmoovSignalService` vor neuen Services vollständig analysieren.
+- Keine zweite konkurrierende BLE-Verbindung erzeugen.
+- Lang laufende Aufgaben nur über Android-konforme Mechanismen betreiben.
+- Service-Typen und Berechtigungen passend zu tatsächlicher Funktion und Ziel-SDK deklarieren.
+- Verhalten bei Activity-Neustart, Prozessbeendigung, Display-Aus, App-Wechsel, Bluetooth-Abbruch und Berechtigungsentzug testen.
+
+### 13.3 Persistenz
+
+- Fahrtenbuchdaten in einer dafür vorgesehenen Datenbank speichern.
+- Datenbankversionen und Migrationen vorsehen.
+- Rohmesswerte, berechnete Kennzahlen und GPS-Routen getrennt modellieren.
+- Deaktivieren einer Funktion darf nicht unbeabsichtigt vorhandene Daten löschen.
+- Lösch- und Exportfunktionen explizit und nachvollziehbar umsetzen.
+- Keine sensiblen Fahrtdaten in Logcat oder Diagnose-Logs schreiben.
+
+### 13.4 Einstellungen
+
+Neue Einstellungen sollen verständlich gruppiert sein, beispielsweise:
+
+- Display während der Fahrt wach halten
+- Lautstärketasten-Steuerung
+- Sprachsteuerung aktivieren
+- Sprachsteuerung dauerhaft aktivieren (nur soweit Android dies zuverlässig erlaubt)
+- Fahrtenbuch aktivieren
+- GPS aktivieren
+- GPS-Strecken speichern
+
+Status, Berechtigungen und Einschränkungen müssen sichtbar sein. Nicht verfügbare Funktionen dürfen nicht als aktiv dargestellt werden.
+
+---
+
+## 14. Test- und Freigabeplan
+
+Jede Funktion erhält eigene Tests und wird unabhängig von anderen Features freigegeben.
+
+### Automatisierte Tests
+
+- Unit-Tests für Fahrtenerkennung, Stopperkennung und Statistikberechnung.
+- Tests für Akkuverbrauch und unplausible Ladezustandsänderungen.
+- Tests für GPS-Filterung, veraltete Messwerte und Messwert-Paarung.
+- Tests für Sprachbefehl-Mapping, ungültige Erkennung und doppelte Events.
+- Tests für Tastenbelegung und Key-Repeat.
+- Tests für Zustandswechsel und Lifecycle.
+- Datenbanktests inklusive Migrationen.
+- Regressionstests für bestehende BLE-Session, Schreibwarteschlange, Pairing, Reconnect, Profile und manuelle Steuerung.
+
+### Manuelle Gerätetests
+
+- Unterschiedliche Android-Versionen und Smartphone-Hersteller.
+- Display-Aus und Display-Wachhalten.
+- App im Hintergrund und Rückkehr ins Cockpit.
+- Bluetooth-Aus/Ein und temporärer Verbindungsverlust.
+- Akkuoptimierung aktiv/deaktiviert.
+- Mikrofonberechtigung verweigert/erteilt.
+- GPS ohne Fix, mit schlechtem Empfang und mit stabiler Position.
+- Längere Aufzeichnung und unerwartetes Prozessende.
+- Akkuverbrauch der neuen Funktionen.
+
+### Freigabekriterien
+
+- Bestehende manuelle Steuerung bleibt unverändert funktionsfähig.
+- Keine Regression bei BLE-Verbindung oder Controller-Schreibwarteschlange.
+- Keine neue Funktion verschleiert einen Fehler oder einen unbestätigten Befehl.
+- Alle neuen Berechtigungen sind begründet und zur Laufzeit korrekt behandelt.
+- Sicherheitsrelevante Tests sind dokumentiert.
+- Nicht am realen Gerät verifizierte Funktionen bleiben ausdrücklich als experimentell gekennzeichnet.
+
+---
+
+## 15. Vorgeschlagene Umsetzungsreihenfolge
+
+Die Reihenfolge ist ein Vorschlag. Vor Beginn jedes Arbeitspakets den aktuellen Code erneut prüfen und das konkrete Vorgehen separat festlegen.
+
+### Phase A – Stabilität und direkte Bedienbarkeit
+
+- [ ] Bestehende Bewegungs-/Statuswerte und ihre Semantik im Controller verifizieren.
+- [ ] Display-Wachhalten im Cockpit implementieren.
+- [ ] Android-Hintergrundverhalten und Akkuoptimierung analysieren.
+- [ ] Bestehenden Foreground Service auf Erweiterbarkeit und Lifecycle prüfen.
+- [ ] Verbindungs- und Reconnect-Verhalten bei Display-Aus und App-Wechsel testen.
+- [ ] Lautstärketasten-Steuerung als optionale Vordergrundfunktion prüfen und ggf. implementieren.
+- [ ] Power-Taste dokumentieren; keine nicht unterstützte Funktion versprechen.
+
+### Phase B – Sprachsteuerung
+
+- [ ] Spracherkennungs-API, Offline-Fähigkeit und Android-Beschränkungen untersuchen.
+- [ ] Gemeinsame zentrale Befehlslogik für Touch, Tasten und Sprache festlegen.
+- [ ] Sicherheitshinweis und Aktivierungs-UI entwerfen.
+- [ ] Nur „Schneller“, „Langsamer“ und „Stopp“ implementieren.
+- [ ] Fehlerfälle, Mehrfacherkennung und Befehlsbestätigung testen.
+- [ ] Sprachsteuerung erst nach gesonderter Sicherheitsprüfung freigeben.
+
+### Phase C – Fahrtenbuch ohne GPS
+
+- [ ] Verfügbare SMOOV-Messwerte und Polling-Intervalle vollständig dokumentieren.
+- [ ] Fahrtenerkennung und Stopperkennung definieren.
+- [ ] Datenmodell und lokale Datenbank implementieren.
+- [ ] Akku- und Profilwerte pro Fahrt erfassen.
+- [ ] Einzelfahrt- und Gesamtstatistiken darstellen.
+- [ ] Prozessabbrüche, Datenlücken und Migrationen testen.
+
+### Phase D – GPS und Vergleich
+
+- [ ] GPS-Berechtigungen und Datenschutzkonzept festlegen.
+- [ ] Optionale GPS-Geschwindigkeit im Cockpit anzeigen.
+- [ ] GPS-/SMOOV-Vergleich mit Filterung implementieren.
+- [ ] GPS-Strecken aufzeichnen und auf Karte darstellen.
+- [ ] Akkuverbrauch und Genauigkeit im längeren Betrieb messen.
+
+### Phase E – Langfristige Kartenfunktionen
+
+- [ ] Wheelmap-/OpenStreetMap-Datenzugriff und Lizenzen prüfen.
+- [ ] Rollstuhlgeeignete Routing-Anbieter prüfen.
+- [ ] Reine Informationsnavigation prototypisch umsetzen.
+- [ ] Hindernis-Datenmodell und lokale Markierungen konzipieren.
+- [ ] Community-Funktion erst nach separater Produkt-, Datenschutz- und Moderationsentscheidung angehen.
+
+---
+
+## 16. Offene technische Fragen vor der Implementierung
+
+Diese Fragen müssen durch Quellcodeanalyse, API-Recherche oder Tests beantwortet werden:
+
+1. Welche Controller-Callbacks und Protokollwerte repräsentieren tatsächlich Geschwindigkeit, Stillstand, Bewegungszustand und Fahrmodus?
+2. Ist die SMOOV-Geschwindigkeit ausreichend häufig und präzise, um daraus eine Strecke zu integrieren?
+3. Welche Stopp-Aktion ist für den Sprachbefehl „Stopp“ vorgesehen und wie wird ihre Ausführung bestätigt?
+4. Wie verhält sich die BLE-Verbindung aktuell, wenn die Activity nicht sichtbar ist oder das Display ausgeschaltet wird?
+5. Welche Aufgaben übernimmt der bestehende `SmoovSignalService` bereits und welche Erweiterung wäre ohne konkurrierende GATT-Verbindungen möglich?
+6. Welche Akkuwerte (PU/CU) sind tatsächlich verfügbar, wie häufig aktualisieren sie sich und wie stabil sind sie?
+7. Kann die Android-Spracherkennung auf den Zielgeräten offline und mit vertretbarer Latenz arbeiten?
+8. Welche Android-Versionen und Herstellergeräte müssen unterstützt werden?
+9. Welche GPS-Genauigkeit ist bei typischer Rollstuhlgeschwindigkeit erreichbar?
+10. Welcher Kartenanbieter ist technisch, lizenzrechtlich und finanziell geeignet?
+11. Welche Wheelmap-/OpenStreetMap-Daten und Routing-Dienste sind zum Implementierungszeitpunkt verfügbar?
+12. Welche Standort- und Mikrofonberechtigungen sind nach der dann aktuellen Ziel-SDK-Version zulässig und notwendig?
+
+---
+
+## 17. Arbeitsregeln für zukünftige KI-Implementierungen
+
+Bei der Bearbeitung dieser Roadmap gelten folgende Regeln:
+
+1. Vor Änderungen zuerst die betroffenen Dateien und vorhandenen Implementierungen lesen.
+2. Bestehende Architektur, Benennungen, UI-Stil und technische Entscheidungen respektieren.
+3. Keine bestehenden Funktionen entfernen oder ihr Verhalten unbemerkt ändern.
+4. Vor größeren Änderungen einen konkreten Umsetzungsplan mit betroffenen Dateien, Zuständen, Risiken und Tests erstellen.
+5. Java- und Kotlin-Code passend zur bestehenden Projektstruktur schreiben; keine unnötige Sprachmigration durchführen.
+6. Code dokumentieren, insbesondere Zustandsautomaten, Berechnungen, Berechtigungen und sicherheitsrelevante Entscheidungen.
+7. Bestehende Tests ausführen und neue Tests ergänzen.
+8. Änderungen am realen SMOOV nur dann als verifiziert bezeichnen, wenn sie tatsächlich am Gerät getestet wurden.
+9. Bei fehlenden Protokollinformationen keine Werte oder Befehlssemantik erfinden.
+10. Nach jeder Phase README und diese Planung hinsichtlich tatsächlichem Implementierungsstatus aktualisieren.
+11. Abgeschlossene Punkte erst nach Implementierung und bestandenen Tests abhaken.
+12. Diese Feature-Planung nicht mit einer separaten Design-/UI-Planungsdatei vermischen.
+
+---
+
+## 18. Statuspflege
+
+| Bereich | Status |
+|---|---|
+| Display während aktiver Fahrt | Offen |
+| Android-Energieverwaltung / BLE-Hintergrundstabilität | Offen |
+| Lautstärketasten | Offen |
+| Power-Taste | Technische Grenze dokumentiert; keine Umsetzung eingeplant |
+| Sprachsteuerung | Offen – sicherheitskritische Prüfung erforderlich |
+| Fahrtenbuch ohne GPS | Offen |
+| Akku- und Verbrauchsanalyse | Offen |
+| GPS-Geschwindigkeitsvergleich | Offen |
+| GPS-Streckenkarte | Offen |
+| Wheelmap-/Barrierefreiheitsnavigation | Langfristige Recherche |
+| Hindernis- und Gefahrenstellenkarte | Langfristige Vision |
+
+**Letzte inhaltliche Aktualisierung:** 2026-12-10  
+**Dokumenttyp:** Feature-Roadmap / technische Umsetzungsplanung  
+**Nicht enthalten:** Konkrete Design-Spezifikation und bereits implementierte Änderungen.
