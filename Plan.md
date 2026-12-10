@@ -42,15 +42,20 @@ Diese App ist experimentell und nicht sicherheitszertifiziert. Der vorhandene Ku
 
 Verbindliche Leitlinien:
 
-1. Der manuelle Stopp muss in der Steuerungsoberfläche jederzeit möglichst direkt erreichbar bleiben.
-2. Sprachsteuerung, GPS, Karten, Fahrtenbuch und Komfortfunktionen dürfen die manuelle Steuerung nicht blockieren oder verzögern.
-3. Neue Hintergrundaufgaben dürfen keine BLE-Schreibwarteschlange blockieren und keine zeitkritischen Steuerbefehle verzögern.
-4. Bei unklarem Verbindungs-, Geräte- oder Bewegungsstatus keine automatischen Fahr- oder Geschwindigkeitsbefehle auslösen.
-5. Keine autonome Fahrt und keine automatische Navigation durch Ansteuerung des Motors implementieren.
-6. Ein fehlgeschlagener, nicht bestätigter oder verspäteter Stopp darf niemals als erfolgreicher Stopp dargestellt werden.
-7. Keine sicherheitsrelevante Funktion allein auf GPS, RSSI, Spracherkennung oder Android-Hintergrundverhalten stützen.
-8. Neue Funktionen müssen einzeln deaktivierbar sein, soweit dies fachlich sinnvoll ist.
-9. Gerätegeheimnisse, QR-Inhalte, Schlüssel, MAC-Adressen und sensible Rohdaten dürfen nicht in Logs oder öffentlichen Dokumentationen landen.
+1. **P0-Sicherheitsinterlock: Display aus oder Gerät gesperrt bedeutet sofortige Stopp-Anforderung.** Wird während aktiver Steuerung erkannt, dass das Display ausgeschaltet oder das Gerät gesperrt ist, muss die App unverzüglich die vorhandene Stopp-Aktion anfordern und sämtliche weiteren Fahr-/Geschwindigkeitsbefehle sperren.
+2. Der Display-/Sperrzustand muss zentral und unabhängig von der sichtbaren Activity überwacht werden, soweit Android dies im zulässigen Service-Lifecycle ermöglicht.
+3. Nach Display-Aus oder Sperrung darf kein Fahrbefehl mehr angenommen oder gesendet werden – ausdrücklich auch nicht über Sprachsteuerung, Lautstärketasten, verzögerte UI-Callbacks oder bereits wartende Befehle. Nur die einmalige Stopp-Anforderung und technisch notwendige Status-/Verbindungsüberwachung bleiben zulässig.
+4. Die Steuerung darf erst wieder freigegeben werden, wenn das Gerät entsperrt und das Display interaktiv/eingeschaltet ist, die BLE-Verbindung und der Controllerzustand gültig sind und der Nutzer die Steuerung bewusst erneut freigibt (Re-Arm).
+5. Sprachsteuerung, GPS, Karten, Fahrtenbuch und Komfortfunktionen dürfen die Stopp-Anforderung nicht blockieren oder verzögern.
+6. Neue Hintergrundaufgaben dürfen keine BLE-Schreibwarteschlange blockieren und keine zeitkritischen Steuerbefehle verzögern.
+7. Bei unklarem Verbindungs-, Geräte- oder Bewegungsstatus keine automatischen Fahr- oder Geschwindigkeitsbefehle auslösen.
+8. Keine autonome Fahrt und keine automatische Navigation durch Ansteuerung des Motors implementieren.
+9. Ein fehlgeschlagener, nicht bestätigter oder verspäteter Stopp darf niemals als erfolgreicher Stopp dargestellt werden.
+10. Keine sicherheitsrelevante Funktion allein auf GPS, RSSI, Spracherkennung oder Android-Hintergrundverhalten stützen.
+11. Neue Funktionen müssen einzeln deaktivierbar sein, soweit dies fachlich sinnvoll ist – der P0-Sicherheitsinterlock darf nicht durch eine Nutzereinstellung abschaltbar sein.
+12. Gerätegeheimnisse, QR-Inhalte, Schlüssel, MAC-Adressen und sensible Rohdaten dürfen nicht in Logs oder öffentlichen Dokumentationen landen.
+
+**Wichtige technische Grenze:** Eine Android-App kann bei erkanntem Display-Aus/Sperrzustand eine Stopp-Anforderung senden und weitere Befehle lokal blockieren. Sie kann jedoch nicht garantieren, dass der SMOOV tatsächlich rechtzeitig stoppt, wenn Android den Prozess bereits beendet hat, Bluetooth/GATT ausgefallen ist oder die Stopp-Nachricht nicht bestätigt wird. Diese Softwaremaßnahme ist deshalb kein zertifizierter Not-Aus und ersetzt keine unabhängige, hardwareseitige Sicherheitsfunktion. Diese Einschränkung muss vor einer Freigabe technisch bewertet und transparent dokumentiert werden.
 
 **Testgrenze:** Bis zu einer gesonderten, belastbaren Sicherheitsbewertung ausschließlich auf einem gesicherten Werkstattaufbau testen. Niemals mit einer Person im Rollstuhl oder mit am Rollstuhl montiertem Antrieb testen. Physische Abschaltmöglichkeit und Trennmöglichkeit müssen erreichbar sein.
 
@@ -60,8 +65,9 @@ Verbindliche Leitlinien:
 
 | Priorität | Bereich | Einordnung |
 |---|---|---|
+| **P0 – höchste Priorität** | **Display-/Sperrzustands-Interlock: bei Display-Aus oder Gerätesperre Stopp anfordern und alle Fahrbefehle sperren** | **Zwingende Sicherheitsanforderung; vor allen anderen Features** |
 | P0 | Manuelle Bedienbarkeit und Sicherheitskonzept | Voraussetzung für alle weiteren Funktionen |
-| P1 | Display während aktiver Fahrt wach halten | Nahe liegende Bedienungsverbesserung |
+| P1 | Display während aktiver Fahrt wach halten | Zusätzliche Prävention; ersetzt den P0-Interlock ausdrücklich nicht |
 | P1 | Android-Energie- und Hintergrundverhalten / BLE-Stabilität | Grundlage für zuverlässigen Betrieb |
 | P1 | Physische Lautstärketasten | Komfortfunktion mit klaren Android-Grenzen |
 | P1 | Sprachsteuerung | Optionale zusätzliche Bedienmöglichkeit, sicherheitskritisch zu prüfen |
@@ -74,9 +80,64 @@ Die Prioritäten sind eine vorgeschlagene Reihenfolge, keine bereits bestätigte
 
 ---
 
-## 3. Display während aktiver Fahrt eingeschaltet halten
+## 3. P0-Sicherheitsinterlock: Display-Aus oder Gerätesperre löst Stopp aus
 
-**Ziel:** Während einer aktiven Fahrt soll das Display nicht automatisch ausgehen. Der Nutzer soll den manuellen Stopp jederzeit unmittelbar erreichen können.
+<badge>HÖCHSTE PRIORITÄT – vor allen anderen neuen Features</badge>
+
+**Ziel / verbindliche Produktanforderung:** Während der SMOOV aktiv gesteuert wird, muss das Smartphone-Display eingeschaltet und das Gerät entsperrt sowie bedienbereit sein. Sobald das Display ausgeschaltet wird oder das Smartphone in einen gesperrten Zustand wechselt, muss die App unverzüglich die vorhandene Stopp-Aktion anfordern. Danach sind sämtliche Fahr- und Geschwindigkeitsbefehle gesperrt. Der SMOOV soll dadurch zum Stillstand kommen.
+
+Diese Anforderung gilt unabhängig davon, wodurch der Zustand ausgelöst wird: Power-Taste, automatisches Display-Timeout, manuelle Sperrung oder vergleichbarer Android-Zustandswechsel.
+
+### Verbindliches Sollverhalten
+
+1. **Display wird ausgeschaltet oder Gerät wird gesperrt:**
+   - Sofort in einen zentralen Sicherheitszustand `SCREEN_LOCKED_STOPPED` wechseln.
+   - Eine Stopp-Anforderung über den bestehenden, geprüften Steuerpfad auslösen.
+   - Weitere Fahrbefehle unmittelbar blockieren.
+   - Die Stopp-Anforderung hat Vorrang vor allen anderen noch nicht ausgeführten Steuerbefehlen.
+2. **Befehle während der Sperre:**
+   - Keine Geschwindigkeitsänderung und kein Fahrbefehl darf angenommen oder an BLE weitergegeben werden.
+   - Das gilt ausdrücklich auch für Sprachbefehle („Schneller“, „Langsamer“), Lautstärketasten, verzögerte Touch-Callbacks und bereits in Warteschlangen liegende Fahrbefehle.
+   - Die Sprachsteuerung darf den Interlock weder umgehen noch überstimmen.
+   - Nur die Stopp-Anforderung (einmalig bzw. kontrolliert wiederholt nach definierter Fehlerstrategie) sowie notwendige Status-/Verbindungsüberwachung sind zulässig.
+3. **Display wird wieder eingeschaltet und Gerät entsperrt:**
+   - Die Steuerung bleibt zunächst gesperrt.
+   - Erst wenn Display interaktiv/eingeschaltet, Keyguard aufgehoben, BLE-Verbindung gültig und Controllerzustand plausibel sind, darf die App eine bewusste erneute Freigabe (Re-Arm) durch den Nutzer anbieten.
+   - Erst nach expliziter Reaktivierung werden Fahrbefehle wieder zugelassen.
+   - Keine automatische Wiederaufnahme der vorherigen Geschwindigkeit oder des vorherigen Fahrzustands.
+4. **Fehlerfall:**
+   - Kann die Stopp-Anforderung wegen BLE-Abbruch, fehlender GATT-Session, Prozessbeendigung oder fehlender Bestätigung nicht zuverlässig zugestellt werden, muss der Zustand als Stopp nicht bestätigt / Fehler angezeigt bzw. beim nächsten möglichen Kontakt behandelt werden.
+   - Niemals so tun, als sei der SMOOV sicher zum Stillstand gekommen, wenn dies nicht bestätigt werden kann.
+
+### Technischer Ansatz / Architekturvorgaben
+
+- Display- und Sperrzustand über geeignete Android-Systemsignale und Zustandsabfragen überwachen (z. B. Screen-off/on sowie Keyguard-/Device-locked-Status). Die genaue API-Kombination muss anhand der unterstützten Android-Versionen und der aktuellen Ziel-SDK geprüft werden.
+- Überwacher muss im Rahmen der Android-Vorgaben auch dann funktionieren, wenn die Activity nicht sichtbar ist. Prüfen, ob der vorhandene `SmoovSignalService` dafür zuständig sein kann; keine zweite BLE-Verbindung und keinen konkurrierenden Controller erzeugen.
+- Einen zentralen, atomar arbeitenden Steuerungs-Gatekeeper/Zustandsautomaten einführen oder die bestehende zentrale Befehlslogik entsprechend erweitern.
+- Der Gatekeeper muss vor dem Einreihen und unmittelbar vor dem tatsächlichen BLE-Schreibvorgang prüfen, ob Fahrbefehle erlaubt sind. Bereits wartende Fahrbefehle beim Eintritt in den Sperrzustand verwerfen/invalidieren.
+- Die Stopp-Anforderung muss im vorhandenen BLE-Controller-/Session-Pfad priorisiert werden. Vorhandene Queue- und Acknowledgement-Semantik analysieren; keine parallelen GATT-Schreibzugriffe einführen.
+- Race Conditions zwischen Screen-off-Event, Sprach-Erkennung, Touch-Eingabe und BLE-Queue gezielt verhindern.
+- Re-Arm als expliziten Zustandsübergang implementieren; keine Freigabe nur aufgrund eines Screen-on-Events.
+- Display-Wachhalten (Abschnitt 3.1) ist eine zusätzliche Präventionsmaßnahme. Es darf den Sicherheitsinterlock nicht ersetzen.
+
+**Nicht verhandelbare technische Einschränkung:** Android kann den Prozess beenden oder die BLE-Verbindung kann genau in dem Moment ausfallen, in dem das Display ausgeschaltet wird. In diesen Fällen kann die App keine erfolgreiche Zustellung des Stopp-Befehls garantieren. Die Softwareanforderung lautet daher: Stopp sofort anfordern, alle weiteren Fahrbefehle lokal sperren und den Zustell-/Bestätigungsstatus korrekt behandeln. Vor einer Nutzung mit einer Person muss unabhängig davon geklärt sein, welche hardwareseitige bzw. SMOOV-seitige Sicherheitsreaktion bei Verbindungsverlust greift. Die App ist dadurch weiterhin kein zertifizierter Not-Aus.
+
+### Akzeptanz- und Sicherheitskriterien
+
+- Screen-off während aktiver Fahrt führt unmittelbar zum Eintritt in den Sperrzustand und zur Stopp-Anforderung.
+- Gerätesperre/Keyguard während aktiver Fahrt löst dasselbe Verhalten aus, auch wenn das Display noch kurz sichtbar ist.
+- Nach Auslösung werden keine weiteren Fahr-/Geschwindigkeitsbefehle gesendet – auch nicht durch Sprache, Tasten, UI oder Queue-Reste.
+- Die Stopp-Anforderung wird im vorhandenen BLE-Pfad priorisiert; keine parallelen GATT-Schreibzugriffe.
+- Screen-on allein hebt die Sperre nicht auf.
+- Erst nach Entsperren, gültigem Verbindungs-/Controllerstatus und bewusster Nutzerfreigabe (Re-Arm) sind neue Fahrbefehle zulässig.
+- Vorherige Geschwindigkeit wird niemals automatisch wiederhergestellt.
+- Disconnect, GATT-Fehler, Prozess-Neustart und fehlende Bestätigung werden als nicht bestätigter Stopp behandelt.
+- Automatisierte Tests decken Zustandsrennen und Queue-Invalidierung ab; Hardwaretests erfolgen zunächst ausschließlich am gesicherten Prüfaufbau.
+- Ein Testprotokoll weist nach, dass keine Sprach- oder sonstigen Fahrbefehle den Sperrzustand umgehen können.
+
+## 3.1 Display während aktiver Fahrt eingeschaltet halten (Prävention)
+
+**Ziel:** Als zusätzliche Maßnahme soll das Display während einer aktiven Fahrt nicht automatisch ausgehen. Der Nutzer soll den manuellen Stopp jederzeit unmittelbar erreichen können. Diese Funktion ist ausdrücklich nur Prävention; der P0-Sicherheitsinterlock aus Abschnitt 3 bleibt zwingend erforderlich.
 
 ### Anforderungen
 
@@ -579,10 +640,14 @@ Jede Funktion erhält eigene Tests und wird unabhängig von anderen Features fre
 
 Die Reihenfolge ist ein Vorschlag. Vor Beginn jedes Arbeitspakets den aktuellen Code erneut prüfen und das konkrete Vorgehen separat festlegen.
 
-### Phase A – Stabilität und direkte Bedienbarkeit
+### Phase A – P0-Sicherheitsinterlock, Stabilität und direkte Bedienbarkeit
 
+- [ ] **P0 zuerst:** Display-off- und Gerätesperr-Erkennung technisch verifizieren und als zentralen Sicherheitszustand spezifizieren.
+- [ ] **P0:** Zentralen Command-Gatekeeper implementieren: bei Screen-off/Lock Stopp anfordern und sämtliche weiteren Fahrbefehle inklusive Sprache/Tasten/Queue-Reste blockieren.
+- [ ] **P0:** Re-Arm nur nach Entsperren, aktivem Display, gültigem Controller-/BLE-Zustand und bewusster Nutzerfreigabe zulassen.
+- [ ] **P0:** Race-Condition-, Queue- und Fehlerfalltests sowie Prüfaufbau-Validierung durchführen.
 - [ ] Bestehende Bewegungs-/Statuswerte und ihre Semantik im Controller verifizieren.
-- [ ] Display-Wachhalten im Cockpit implementieren.
+- [ ] Display-Wachhalten im Cockpit als zusätzliche Prävention implementieren.
 - [ ] Android-Hintergrundverhalten und Akkuoptimierung analysieren.
 - [ ] Bestehenden Foreground Service auf Erweiterbarkeit und Lifecycle prüfen.
 - [ ] Verbindungs- und Reconnect-Verhalten bei Display-Aus und App-Wechsel testen.
@@ -629,18 +694,21 @@ Die Reihenfolge ist ein Vorschlag. Vor Beginn jedes Arbeitspakets den aktuellen 
 
 Diese Fragen müssen durch Quellcodeanalyse, API-Recherche oder Tests beantwortet werden:
 
-1. Welche Controller-Callbacks und Protokollwerte repräsentieren tatsächlich Geschwindigkeit, Stillstand, Bewegungszustand und Fahrmodus?
-2. Ist die SMOOV-Geschwindigkeit ausreichend häufig und präzise, um daraus eine Strecke zu integrieren?
-3. Welche Stopp-Aktion ist für den Sprachbefehl „Stopp“ vorgesehen und wie wird ihre Ausführung bestätigt?
-4. Wie verhält sich die BLE-Verbindung aktuell, wenn die Activity nicht sichtbar ist oder das Display ausgeschaltet wird?
-5. Welche Aufgaben übernimmt der bestehende `SmoovSignalService` bereits und welche Erweiterung wäre ohne konkurrierende GATT-Verbindungen möglich?
-6. Welche Akkuwerte (PU/CU) sind tatsächlich verfügbar, wie häufig aktualisieren sie sich und wie stabil sind sie?
-7. Kann die Android-Spracherkennung auf den Zielgeräten offline und mit vertretbarer Latenz arbeiten?
-8. Welche Android-Versionen und Herstellergeräte müssen unterstützt werden?
-9. Welche GPS-Genauigkeit ist bei typischer Rollstuhlgeschwindigkeit erreichbar?
-10. Welcher Kartenanbieter ist technisch, lizenzrechtlich und finanziell geeignet?
-11. Welche Wheelmap-/OpenStreetMap-Daten und Routing-Dienste sind zum Implementierungszeitpunkt verfügbar?
-12. Welche Standort- und Mikrofonberechtigungen sind nach der dann aktuellen Ziel-SDK-Version zulässig und notwendig?
+1. Welche Android-Systemsignale und APIs erkennen Display-off und Gerätesperre auf allen unterstützten Android-Versionen zuverlässig und rechtzeitig?
+2. Wie lässt sich der Sperrzustand so überwachen, dass er nicht ausschließlich von der Activity abhängt?
+3. Wie kann die bestehende BLE-Schreibwarteschlange beim Eintritt in den Sperrzustand atomar gestoppt, bereinigt und die Stopp-Anforderung priorisiert werden?
+4. Welche Controller-Callbacks und Protokollwerte repräsentieren tatsächlich Geschwindigkeit, Stillstand, Bewegungszustand und Fahrmodus?
+5. Ist die SMOOV-Geschwindigkeit ausreichend häufig und präzise, um daraus eine Strecke zu integrieren?
+6. Welche Stopp-Aktion ist für den Sprachbefehl „Stopp“ vorgesehen und wie wird ihre Ausführung bestätigt?
+7. Wie verhält sich die BLE-Verbindung aktuell, wenn die Activity nicht sichtbar ist oder das Display ausgeschaltet wird?
+8. Welche Aufgaben übernimmt der bestehende `SmoovSignalService` bereits und welche Erweiterung wäre ohne konkurrierende GATT-Verbindungen möglich?
+9. Welche Akkuwerte (PU/CU) sind tatsächlich verfügbar, wie häufig aktualisieren sie sich und wie stabil sind sie?
+10. Kann die Android-Spracherkennung auf den Zielgeräten offline und mit vertretbarer Latenz arbeiten?
+11. Welche Android-Versionen und Herstellergeräte müssen unterstützt werden?
+12. Welche GPS-Genauigkeit ist bei typischer Rollstuhlgeschwindigkeit erreichbar?
+13. Welcher Kartenanbieter ist technisch, lizenzrechtlich und finanziell geeignet?
+14. Welche Wheelmap-/OpenStreetMap-Daten und Routing-Dienste sind zum Implementierungszeitpunkt verfügbar?
+15. Welche Standort- und Mikrofonberechtigungen sind nach der dann aktuellen Ziel-SDK-Version zulässig und notwendig?
 
 ---
 
@@ -667,7 +735,8 @@ Bei der Bearbeitung dieser Roadmap gelten folgende Regeln:
 
 | Bereich | Status |
 |---|---|
-| Display während aktiver Fahrt | Offen |
+| **P0 Display-Aus/Gerätesperre → Stopp + vollständige Fahrbefehlssperre** | **Offen – höchste Priorität, zwingend vor anderen Features** |
+| Display während aktiver Fahrt wach halten | Offen – Präventionsmaßnahme; zusätzlich zum P0-Interlock |
 | Android-Energieverwaltung / BLE-Hintergrundstabilität | Offen |
 | Lautstärketasten | Offen |
 | Power-Taste | Technische Grenze dokumentiert; keine Umsetzung eingeplant |
