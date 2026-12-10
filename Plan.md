@@ -55,7 +55,7 @@ Verbindliche Leitlinien:
 11. Neue Funktionen müssen einzeln deaktivierbar sein, soweit dies fachlich sinnvoll ist – der P0-Sicherheitsinterlock darf nicht durch eine Nutzereinstellung abschaltbar sein.
 12. Gerätegeheimnisse, QR-Inhalte, Schlüssel, MAC-Adressen und sensible Rohdaten dürfen nicht in Logs oder öffentlichen Dokumentationen landen.
 
-**Wichtige technische Grenze:** Eine Android-App kann bei erkanntem Display-Aus/Sperrzustand eine Stopp-Anforderung senden und weitere Befehle lokal blockieren. Sie kann jedoch nicht garantieren, dass der SMOOV tatsächlich rechtzeitig stoppt, wenn Android den Prozess bereits beendet hat, Bluetooth/GATT ausgefallen ist oder die Stopp-Nachricht nicht bestätigt wird. Diese Softwaremaßnahme ist deshalb kein zertifizierter Not-Aus und ersetzt keine unabhängige, hardwareseitige Sicherheitsfunktion. Diese Einschränkung muss vor einer Freigabe technisch bewertet und transparent dokumentiert werden.
+**Wichtige technische Einordnung zum Verbindungsverlust:** Nach Angabe des Nutzers besitzt der SMOOV einen eigenen automatischen Abschaltschutz: Geht die Bluetooth-Verbindung verloren bzw. wird die Verbindung/Zuordnung (Pairing) getrennt – beispielsweise weil die App beendet wird oder Bluetooth ausfällt –, schaltet der SMOOV automatisch ab und hält an. In diesem Fall ist es nicht erforderlich und auch nicht möglich, noch einen Stopp-Befehl über die bereits verlorene Verbindung zuzustellen. Die konkrete Reaktion des Geräts wird als vorhandene hardwareseitige Schutzfunktion vorausgesetzt und muss bei der praktischen Sicherheitsprüfung am realen Gerät nachvollzogen werden. Der App-seitige Interlock bleibt trotzdem notwendig: Bei Display-Aus oder Gerätesperre muss die App, solange die Verbindung besteht, sofort den regulären Stopp anfordern und alle weiteren Fahrbefehle lokal blockieren. Die App ist weiterhin kein zertifizierter Not-Aus.
 
 **Testgrenze:** Bis zu einer gesonderten, belastbaren Sicherheitsbewertung ausschließlich auf einem gesicherten Werkstattaufbau testen. Niemals mit einer Person im Rollstuhl oder mit am Rollstuhl montiertem Antrieb testen. Physische Abschaltmöglichkeit und Trennmöglichkeit müssen erreichbar sein.
 
@@ -106,8 +106,9 @@ Diese Anforderung gilt unabhängig davon, wodurch der Zustand ausgelöst wird: P
    - Erst nach expliziter Reaktivierung werden Fahrbefehle wieder zugelassen.
    - Keine automatische Wiederaufnahme der vorherigen Geschwindigkeit oder des vorherigen Fahrzustands.
 4. **Fehlerfall:**
-   - Kann die Stopp-Anforderung wegen BLE-Abbruch, fehlender GATT-Session, Prozessbeendigung oder fehlender Bestätigung nicht zuverlässig zugestellt werden, muss der Zustand als Stopp nicht bestätigt / Fehler angezeigt bzw. beim nächsten möglichen Kontakt behandelt werden.
-   - Niemals so tun, als sei der SMOOV sicher zum Stillstand gekommen, wenn dies nicht bestätigt werden kann.
+   - Besteht die BLE-Verbindung noch, muss die Stopp-Anforderung über den vorhandenen Steuerpfad zugestellt und – soweit das Protokoll es ermöglicht – bestätigt werden.
+   - Geht die Verbindung bereits verloren (z. B. App beendet oder Bluetooth ausgeschaltet), greift laut Nutzerangabe der automatische Abschaltschutz des SMOOV: Das Gerät schaltet ab und hält an. In diesem Fall kann und muss die App keinen Stopp-Befehl mehr über BLE senden.
+   - Den Verbindungsverlust und die geräteseitige Abschaltung in der App klar unterscheiden. Die App darf eine erfolgreiche BLE-Stopp-Bestätigung nicht vortäuschen; der automatische Halt bei Verbindungsverlust ist eine separate, vom Gerät übernommene Schutzreaktion.
 
 ### Technischer Ansatz / Architekturvorgaben
 
@@ -120,7 +121,7 @@ Diese Anforderung gilt unabhängig davon, wodurch der Zustand ausgelöst wird: P
 - Re-Arm als expliziten Zustandsübergang implementieren; keine Freigabe nur aufgrund eines Screen-on-Events.
 - Display-Wachhalten (Abschnitt 3.1) ist eine zusätzliche Präventionsmaßnahme. Es darf den Sicherheitsinterlock nicht ersetzen.
 
-**Nicht verhandelbare technische Einschränkung:** Android kann den Prozess beenden oder die BLE-Verbindung kann genau in dem Moment ausfallen, in dem das Display ausgeschaltet wird. In diesen Fällen kann die App keine erfolgreiche Zustellung des Stopp-Befehls garantieren. Die Softwareanforderung lautet daher: Stopp sofort anfordern, alle weiteren Fahrbefehle lokal sperren und den Zustell-/Bestätigungsstatus korrekt behandeln. Vor einer Nutzung mit einer Person muss unabhängig davon geklärt sein, welche hardwareseitige bzw. SMOOV-seitige Sicherheitsreaktion bei Verbindungsverlust greift. Die App ist dadurch weiterhin kein zertifizierter Not-Aus.
+**Verhalten bei Verbindungsverlust:** Laut Nutzerangabe verfügt der SMOOV über einen automatischen Abschaltschutz. Wenn die App beendet wird oder Bluetooth ausfällt und dadurch die Verbindung bzw. das Pairing verloren geht, schaltet der SMOOV automatisch ab und hält an. Damit ist der Verbindungsverlust selbst durch eine geräteseitige Schutzreaktion abgedeckt. Der P0-Interlock verfolgt einen anderen Zweck: Solange die Verbindung noch besteht, muss die App beim Display-Aus oder bei Gerätesperre aktiv den Stopp anfordern und danach jeden weiteren Fahrbefehl sperren. Die Implementierung darf nicht versuchen, nach einem Disconnect über eine nicht mehr bestehende Session weiterzubefehlen oder die Steuerung automatisch wieder aufzunehmen. Die beschriebene SMOOV-Reaktion ist eine Nutzerangabe und muss im Rahmen der Geräte-/Sicherheitsprüfung praktisch bestätigt werden. Die App ist weiterhin kein zertifizierter Not-Aus.
 
 ### Akzeptanz- und Sicherheitskriterien
 
@@ -131,7 +132,8 @@ Diese Anforderung gilt unabhängig davon, wodurch der Zustand ausgelöst wird: P
 - Screen-on allein hebt die Sperre nicht auf.
 - Erst nach Entsperren, gültigem Verbindungs-/Controllerstatus und bewusster Nutzerfreigabe (Re-Arm) sind neue Fahrbefehle zulässig.
 - Vorherige Geschwindigkeit wird niemals automatisch wiederhergestellt.
-- Disconnect, GATT-Fehler, Prozess-Neustart und fehlende Bestätigung werden als nicht bestätigter Stopp behandelt.
+- Ein Verbindungsverlust (z. B. App beendet oder Bluetooth aus) führt gemäß dem vom Nutzer beschriebenen SMOOV-Abschaltschutz automatisch zum Halt; dieses Geräteverhalten separat am realen Gerät prüfen.
+- Ein fehlgeschlagener Stopp bei weiterhin bestehender Verbindung bzw. eine fehlende Protokollbestätigung wird als nicht bestätigter Stopp behandelt.
 - Automatisierte Tests decken Zustandsrennen und Queue-Invalidierung ab; Hardwaretests erfolgen zunächst ausschließlich am gesicherten Prüfaufbau.
 - Ein Testprotokoll weist nach, dass keine Sprach- oder sonstigen Fahrbefehle den Sperrzustand umgehen können.
 
