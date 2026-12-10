@@ -67,6 +67,7 @@ Verbindliche Leitlinien:
 |---|---|---|
 | **P0 – höchste Priorität** | **Display-/Sperrzustands-Interlock: bei Display-Aus oder Gerätesperre Stopp anfordern und alle Fahrbefehle sperren** | **Zwingende Sicherheitsanforderung; vor allen anderen Features** |
 | P0 | Manuelle Bedienbarkeit und Sicherheitskonzept | Voraussetzung für alle weiteren Funktionen |
+| **P1** | **Dualer Betriebsmodus: Dashboard-only oder Dashboard + App-Steuerung** | **Architekturgrundlage; Fahrtenbuch und Monitoring müssen ohne App-Fahrsteuerung nutzbar sein** |
 | P1 | Display während aktiver Fahrt wach halten | Zusätzliche Prävention; ersetzt den P0-Interlock ausdrücklich nicht |
 | P1 | Android-Energie- und Hintergrundverhalten / BLE-Stabilität | Grundlage für zuverlässigen Betrieb |
 | P1 | Physische Lautstärketasten | Komfortfunktion mit klaren Android-Grenzen |
@@ -644,6 +645,10 @@ Die Reihenfolge ist ein Vorschlag. Vor Beginn jedes Arbeitspakets den aktuellen 
 
 ### Phase A – P0-Sicherheitsinterlock, Stabilität und direkte Bedienbarkeit
 
+- [ ] Dualen Betriebsmodus als Architekturgrundlage spezifizieren: Dashboard-only ohne CU-Fahrsteuerungsverbindung und Dashboard + App-Steuerung.
+- [ ] Kommunikationsanalyse der originalen SMOOV-App auswerten: verfügbare Daten, Endpunkte/Services, Protokollabläufe und Abhängigkeiten vom CU-Pairing dokumentieren.
+- [ ] Sicherstellen, dass Dashboard-only keinerlei Fahrbefehle senden oder die App-Steuerung versehentlich aktivieren kann.
+
 - [ ] **P0 zuerst:** Display-off- und Gerätesperr-Erkennung technisch verifizieren und als zentralen Sicherheitszustand spezifizieren.
 - [ ] **P0:** Zentralen Command-Gatekeeper implementieren: bei Screen-off/Lock Stopp anfordern und sämtliche weiteren Fahrbefehle inklusive Sprache/Tasten/Queue-Reste blockieren.
 - [ ] **P0:** Re-Arm nur nach Entsperren, aktivem Display, gültigem Controller-/BLE-Zustand und bewusster Nutzerfreigabe zulassen.
@@ -753,3 +758,105 @@ Bei der Bearbeitung dieser Roadmap gelten folgende Regeln:
 **Letzte inhaltliche Aktualisierung:** 2026-12-10  
 **Dokumenttyp:** Feature-Roadmap / technische Umsetzungsplanung  
 **Nicht enthalten:** Konkrete Design-Spezifikation und bereits implementierte Änderungen.
+
+
+---
+
+## 19. Dualer Betriebsmodus: Dashboard-only oder Dashboard + App-Steuerung
+
+**Priorität: P1 – grundlegende Architekturentscheidung vor der breiten Umsetzung von Fahrtenbuch, Monitoring und Komfortfunktionen.**
+
+### Ziel
+
+Die App soll in zwei klar getrennten Betriebsarten nutzbar sein. Nutzer sollen selbst entscheiden können, ob sie die originale externe SMOOV-Fernbedienung weiterverwenden und die App ausschließlich als Informations-/Aufzeichnungs-Dashboard einsetzen oder zusätzlich die Fahrsteuerung über das Smartphone aktivieren möchten.
+
+Wichtig: Im Dashboard-only-Modus wird **keine Verbindung zur Control Unit (CU) für Fahrbefehle bzw. zur Übernahme der App-Fahrsteuerung aufgebaut**. Die originale externe Fernbedienung bleibt für die Bedienung des SMOOV zuständig. Die App soll in diesem Modus Informationen und Fahrdaten auswerten, ohne selbst Fahrbefehle zu senden.
+
+### Betriebsmodus A – Dashboard-only (ohne App-Fahrsteuerung)
+
+- Keine Aktivierung der App-Fahrsteuerung und keine Verbindung/Session zur CU mit dem Zweck, Fahrbefehle zu senden.
+- Die originale externe Fernbedienung bleibt uneingeschränkt der Bedienweg für den Nutzer.
+- Informationen über den SMOOV sollen – soweit sie über die reverse-engineerte Kommunikation der originalen SMOOV-Mobility-App bzw. über die vom Gerät bereitgestellten Schnittstellen verfügbar sind – weiterhin ermittelt und angezeigt werden.
+- Mögliche Datenbereiche zur Prüfung:
+  - Akkustand der Antriebseinheit (PU) und, sofern ohne CU-Verbindung verfügbar, der Bedieneinheit (CU).
+  - Aktuelle Geschwindigkeit, Gesamtstrecke und geschätzte Restreichweite, sofern diese Werte ohne App-Fahrsteuerungsverbindung auslesbar sind.
+  - Aktueller Fahrmodus bzw. verfügbare Profil-/Statusinformationen.
+  - Warnungen, Fehlercodes und Diagnoseinformationen.
+  - Geräteinformationen und Firmware-/Versionsinformationen, sofern zugänglich.
+  - Weitere Datenfelder, die sich aus der bereits begonnenen Protokollanalyse ergeben.
+- Fahrtenbuch, GPS-Aufzeichnung, Streckenstatistik, Akku-/Verbrauchsauswertung und spätere Kartenfunktionen sollen unabhängig von der App-Fahrsteuerung verwendbar sein.
+- Das Display muss für reine Aufzeichnung und Hintergrund-Monitoring nicht dauerhaft eingeschaltet bleiben. Android-Hintergrund-, Berechtigungs- und Foreground-Service-Regeln sind trotzdem einzuhalten.
+- Im Dashboard-only-Modus dürfen weder Touch, Lautstärketasten, Sprache noch andere Eingabekanäle Fahrbefehle auslösen. Steuerungs-UI und Re-Arm-Funktion sind in diesem Modus nicht verfügbar.
+
+**Wichtige Abgrenzung:** „Ohne Verbindung zur CU für Fahrbefehle“ bedeutet nicht automatisch, dass sämtliche SMOOV-Informationen ohne irgendeine BLE-Verbindung oder ohne Kommunikation mit der Antriebseinheit auslesbar sind. Die tatsächliche Datenquelle und die benötigten BLE-Dienste/Charakteristiken müssen anhand der Reverse-Engineering-Ergebnisse und durch Tests am Gerät festgestellt werden. Die App soll keine Steuerungs-Session nur deshalb aufbauen, um Daten zu erhalten, wenn diese Daten über einen separaten, nicht steuernden Kommunikationsweg verfügbar sind.
+
+### Betriebsmodus B – Dashboard + App-Steuerung
+
+- Bestehende App-Steuerung und vorhandene BLE-/GATT-Architektur bleiben verfügbar.
+- Die App darf die für die Fahrsteuerung notwendige Verbindung zur CU nur in diesem Modus aktivieren.
+- Alle bisherigen Sicherheitsvorgaben gelten, insbesondere der P0-Interlock bei Display-Aus/Gerätesperre.
+- Die originale Fernbedienung und deren Verhalten dürfen nicht ungeprüft verändert oder als parallel garantiert angenommen werden. Koexistenz und Umschaltverhalten müssen anhand des SMOOV-Systems geprüft werden.
+- Wechsel in diesen Modus erfordert eine bewusste Nutzeraktion und eine kontrollierte Initialisierung der Steuerungsverbindung.
+- Nach einem Wechsel aus dem Steuerungsmodus in Dashboard-only müssen Fahrbefehle sofort gesperrt und die Steuerungs-Session kontrolliert beendet werden. Keine automatische Wiederaufnahme einer vorherigen Geschwindigkeit.
+
+### Ersteinrichtung und spätere Änderung
+
+Beim ersten Start bzw. bei der Ersteinrichtung soll die App verständlich fragen, wie sie verwendet werden soll:
+
+1. **Nur Dashboard:** originale SMOOV-Fernbedienung weiterverwenden; App zeigt Informationen an und zeichnet Fahrten auf.
+2. **Dashboard + App-Steuerung:** Informationen und Fahrtenbuch nutzen und zusätzlich den SMOOV über das Smartphone steuern.
+
+Die Auswahl muss später in den Einstellungen jederzeit änderbar sein. Ein Moduswechsel darf nicht unbemerkt während einer aktiven Fahrt erfolgen. Vor einem Wechsel aus dem Steuerungsmodus muss ein sicherer Stillstand bzw. ein kontrollierter Stopp hergestellt und bestätigt sein. Bei unklarem Zustand darf der Wechsel nicht als erfolgreich angezeigt werden.
+
+### Reverse-Engineering- und Analyseaufgaben
+
+Die vorhandene Analyse der originalen SMOOV-Mobility-App und der BLE-Kommunikation ist eine zentrale Grundlage. Vor Implementierung muss systematisch dokumentiert werden:
+
+- Welche Daten die originale App ausliest und welche sie nur lokal berechnet oder aus GPS bezieht.
+- Welche Daten direkt von der Antriebseinheit (PU) kommen und welche von der Control Unit (CU).
+- Welche BLE-Verbindungen, Services, Characteristics, Nachrichten und Session-/Pairing-Schritte für reine Statusabfragen erforderlich sind.
+- Ob Statusabfragen ohne CU-Pairing bzw. ohne eine steuerungsfähige CU-Session möglich sind.
+- Ob die originale App eine getrennte Monitoring-Kommunikation nutzt oder ob bestimmte Informationen nur über eine gemeinsame Session verfügbar sind.
+- Welche Nachrichten ausschließlich lesend sind und welche Seiteneffekte oder Steuerungsfunktionen auslösen können.
+- Welche Werte periodisch aktualisiert werden und welche nur auf Anfrage verfügbar sind.
+- Wie sich Monitoring verhält, wenn die originale Fernbedienung aktiv genutzt wird.
+- Welche Daten bei ausgeschaltetem Display und im Android-Hintergrund zuverlässig verfügbar bleiben.
+
+Die bereits reverse-engineerten Abläufe, PCAP-/Wireshark-Analysen, Pairing-Schritte und lokal vorhandenen Notizen sind auszuwerten. Keine Protokollsemantik, Datenquelle oder CU-Unabhängigkeit ohne Beleg annehmen.
+
+### Architekturvorgaben
+
+- Betriebsmodus als zentralen, persistent gespeicherten App-Modus modellieren, z. B. `DASHBOARD_ONLY` und `DASHBOARD_WITH_CONTROL`.
+- Monitoring, Fahrtenbuch/GPS und Fahrsteuerung logisch voneinander trennen.
+- Einen zentralen Capability-/Command-Gatekeeper vorsehen: Im Modus `DASHBOARD_ONLY` sind sämtliche Fahrbefehle technisch gesperrt – nicht nur die entsprechenden UI-Elemente ausgeblendet.
+- Bestehenden `SmoovBleController`, `SmoovControlUnitSession` und `SmoovSignalService` zuerst analysieren und nach Möglichkeit erweitern. Keine parallelen Controller oder konkurrierenden GATT-Verbindungen einführen.
+- Falls die Protokollanalyse eine getrennte reine Monitoring-Verbindung bestätigt, diese klar von der Steuerungs-Session abgrenzen und nur die nachgewiesenen lesenden Funktionen implementieren.
+- Falls einzelne Informationen zwingend eine CU-Verbindung erfordern, diese Daten im Dashboard-only-Modus als nicht verfügbar kennzeichnen, statt heimlich den Steuerungsmodus zu aktivieren.
+- Fahrtenbuch und GPS-Aufzeichnung dürfen keine aktive App-Fahrsteuerung voraussetzen. Datenquellen müssen mit Herkunft, Zeitstempel und Qualitätsstatus gespeichert werden.
+- Im Dashboard-only-Modus ist kein Display-Wachhalten erforderlich. Eine Hintergrundaufzeichnung muss dennoch Android-konform und mit sichtbarem Status/Berechtigungen umgesetzt werden.
+- Der P0-Sicherheitsinterlock für Display-Aus/Gerätesperre gilt für den Steuerungsmodus. Im Dashboard-only-Modus existieren keine App-Fahrbefehle, die ausgelöst werden könnten; die App darf durch Monitoring-Ereignisse keine Steuerung aktivieren.
+
+### Akzeptanzkriterien
+
+- Bei der Ersteinrichtung kann der Nutzer zwischen beiden Modi wählen.
+- Der Modus wird gespeichert und in den Einstellungen angezeigt/änderbar gemacht.
+- Dashboard-only baut keine steuerungsfähige CU-Session auf und sendet unter keinen Umständen Fahrbefehle.
+- Die originale externe Fernbedienung kann im Dashboard-only-Modus weiterhin wie vorgesehen genutzt werden.
+- Alle nachweislich ohne App-Fahrsteuerung verfügbaren Informationen werden angezeigt; nicht verfügbare Felder werden eindeutig gekennzeichnet.
+- Fahrtenbuch und optionale GPS-Aufzeichnung funktionieren ohne App-Fahrsteuerung.
+- Display-Wachhalten wird im Dashboard-only-Modus nicht aktiviert.
+- Der Wechsel zwischen den Modi ist nur in einem sicheren, kontrollierten Zustand möglich.
+- Der Wechsel zurück zur App-Steuerung stellt keine vorherige Geschwindigkeit automatisch wieder her.
+- Regressionstests belegen, dass die bestehende Steuerung im Modus Dashboard + App-Steuerung erhalten bleibt.
+
+### Offene Fragen
+
+1. Welche der in der originalen SMOOV-App sichtbaren Werte lassen sich tatsächlich ohne CU-Verbindung auslesen?
+2. Ist dafür eine reine BLE-Verbindung zur PU ausreichend oder existiert ein anderer Datenpfad?
+3. Welche Teile der bisherigen verschlüsselten Session und des Pairings sind für lesende Statusabfragen zwingend?
+4. Kann die originale Fernbedienung gleichzeitig aktiv bleiben, während die App reine Monitoring-Daten ausliest?
+5. Welche Daten liefert das Gerät selbst und welche berechnet die originale App (z. B. GPS-basierte Tourwerte oder Reichweitenschätzungen)?
+6. Welche Android-Service-/BLE-Laufzeit ist für Hintergrund-Monitoring bei ausgeschaltetem Display erforderlich?
+
+**Einordnung:** Die vom Nutzer bereits durchgeführte Reverse-Engineering-Arbeit ist ausdrücklich als vorhandene Wissensbasis zu verwenden. Die Datenverfügbarkeit ohne CU-Fahrsteuerungsverbindung ist eine gezielte Analyseaufgabe – keine pauschale technische Einschränkung und auch keine bereits bewiesene Eigenschaft.
+
