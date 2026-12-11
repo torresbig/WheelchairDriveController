@@ -1455,7 +1455,7 @@ public class MainActivityDiagnosticsTest {
     }
 
     @Test
-    public void probeTimeoutRestoresSavedKeyOnceBeforeRetryingControlSession() throws Exception {
+    public void probeTimeoutRetriesNormallyWithoutRestoringSavedKey() throws Exception {
         ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
         MainActivity activity = lifecycle.get();
         Field controllerField = MainActivity.class.getDeclaredField("controller");
@@ -1476,53 +1476,14 @@ public class MainActivityDiagnosticsTest {
         callback.onControlProbeResponseTimeout();
         shadowOf(Looper.getMainLooper()).idle();
         verify(controller).disconnect();
-        when(controller.isAesCommunicationReady()).thenReturn(true);
-        when(controller.restoreStoredControlUnitKey()).thenReturn(true);
-        Method start = MainActivity.class.getDeclaredMethod("startAutomaticControlIfReady");
-        start.setAccessible(true);
-        start.invoke(activity);
-        start.invoke(activity);
-        verify(controller, times(1)).restoreStoredControlUnitKey();
+        verify(controller, never()).restoreStoredControlUnitKey();
         verify(controller, never()).startControlEndpointSession();
-        when(controller.canSwitchToControlEndpoint()).thenReturn(true);
-        when(controller.hasControlEndpointAddress()).thenReturn(true);
-        when(controller.startControlEndpointSession()).thenReturn(true);
-        callback.onStoredControlKeyRestored(true);
-        shadowOf(Looper.getMainLooper()).idle();
-        verify(controller).startControlEndpointSession();
         callback.onControlProbeResponseTimeout();
         shadowOf(Looper.getMainLooper()).idle();
         Field auto = MainActivity.class.getDeclaredField("autoControlRequested");
         auto.setAccessible(true);
         assertTrue(!auto.getBoolean(activity));
-        verify(controller, times(1)).restoreStoredControlUnitKey();
-        controllerField.set(activity, original);
-        lifecycle.destroy();
-    }
-
-    @Test
-    public void rejectedStoredKeyStopsRecoveryWithoutStartingControlSession() throws Exception {
-        ActivityController<MainActivity> lifecycle = Robolectric.buildActivity(MainActivity.class).setup();
-        MainActivity activity = lifecycle.get();
-        Field controllerField = MainActivity.class.getDeclaredField("controller");
-        controllerField.setAccessible(true);
-        SmoovBleController original = (SmoovBleController) controllerField.get(activity);
-        SmoovBleController controller = mock(SmoovBleController.class);
-        controllerField.set(activity, controller);
-        for (String name : new String[] {"restoreControlKey", "restoreControlKeyStarted",
-                "autoConnectRequested", "autoControlRequested"}) {
-            Field flag = MainActivity.class.getDeclaredField(name);
-            flag.setAccessible(true);
-            flag.setBoolean(activity, true);
-        }
-        Field callbackField = MainActivity.class.getDeclaredField("callback");
-        callbackField.setAccessible(true);
-        ((SmoovBleController.StatusCallback) callbackField.get(activity)).onStoredControlKeyRestored(false);
-        shadowOf(Looper.getMainLooper()).idle();
-        Field auto = MainActivity.class.getDeclaredField("autoControlRequested");
-        auto.setAccessible(true);
-        assertTrue(!auto.getBoolean(activity));
-        verify(controller, never()).startControlEndpointSession();
+        verify(controller, never()).restoreStoredControlUnitKey();
         controllerField.set(activity, original);
         lifecycle.destroy();
     }

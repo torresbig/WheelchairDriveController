@@ -30,6 +30,8 @@ This project is **not affiliated with, endorsed by, or supported by Alber**. It 
 - Discovery of the Control Unit endpoint `...:82:32` and initialization of its session.
 - Device addresses, AES keys and drive profiles are stored using Android's encrypted storage facilities.
 - Setup can be cancelled and restarted.
+- Normal reconnects reuse the stored PU/CU setup and do not resend the stored CU key after a 32 probe timeout.
+- The 32 probe timeout causes one normal reconnect attempt; a repeated timeout stops automatic recovery without restoring key pairing.
 
 The setup assistant checks the expected QR-code format. A correctly formatted code alone does not prove that it belongs to the intended device.
 
@@ -100,6 +102,7 @@ This is an early-development project. The status below distinguishes functions t
 | Drive profile handling | Tested on the actual device; profile editing has restrictions |
 | Updated setup assistant | Tested on the actual device |
 | Updated disconnect / reconnect workflow | Tested on the actual device |
+| Reconnect without stored-CU-key re-transfer after 32 probe timeout | Unit-tested; device capture and hardware verification pending |
 | Connection quality display | Not yet verified on the actual device |
 | Experimental signal monitoring and automatic resume | Not tested on the actual device |
 

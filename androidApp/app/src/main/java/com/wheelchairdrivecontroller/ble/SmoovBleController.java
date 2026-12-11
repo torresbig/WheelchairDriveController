@@ -3002,6 +3002,10 @@ public class SmoovBleController {
         return sendControlUnitKey(controlUnitKey, false);
     }
 
+    /**
+     * Legacy diagnostic/explicit recovery API for re-sending an already stored CU key.
+     * Normal 32 probe timeouts must not call this method; it is separate from reconnect.
+     */
     public boolean restoreStoredControlUnitKey() {
         if (!isAesCommunicationReady() || controlProbeKey == null || cuGatt != null
                 || controlUnitKeyPending || controlUnitKeyAccepted) return false;

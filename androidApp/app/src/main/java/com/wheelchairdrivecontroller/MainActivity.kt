@@ -228,8 +228,6 @@ class MainActivity : AppCompatActivity() {
     private var reconnectAttempts = 0
     private var reconnectPending = false
     private var recoveryAttempted = false
-    private var restoreControlKey = false
-    private var restoreControlKeyStarted = false
     private var foreground = false
     private var discoveryTarget: DiscoveryTarget? = null
     private var activeScan: ScanCallback? = null
@@ -590,8 +588,6 @@ class MainActivity : AppCompatActivity() {
                 val connect = {
                     remoteEnabled = false
                     recoveryAttempted = false
-                    restoreControlKey = false
-                    restoreControlKeyStarted = false
                     autoConnectRequested = true
                     autoControlRequested = true
                     reconnectAttempts = 0
@@ -1021,12 +1017,6 @@ class MainActivity : AppCompatActivity() {
         if (SmoovSignalService.active || SmoovSignalService.interrupted(this)) return
         if (!foreground || !pinUnlocked || !autoControlRequested || discoveryTarget != null ||
             discoverySelectionPending) return
-        if (restoreControlKey) {
-            if (!controller.isAesCommunicationReady || restoreControlKeyStarted) return
-            restoreControlKeyStarted = true
-            if (!controller.restoreStoredControlUnitKey()) stopFailedRecovery()
-            return
-        }
         if (!controller.canSwitchToControlEndpoint()) return
         if (!controller.hasControlEndpointAddress()) {
             if (discoveryTarget == null && !automaticControlSearchAttempted) {
@@ -1041,8 +1031,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun stopFailedRecovery() {
-        restoreControlKey = false
-        restoreControlKeyStarted = false
         autoConnectRequested = false
         autoControlRequested = false
         reconnectHandler.removeCallbacks(reconnect)
@@ -1169,27 +1157,11 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 recoveryAttempted = true
-                restoreControlKey = true
-                restoreControlKeyStarted = false
                 reconnectHandler.removeCallbacks(connectionWatchdog)
                 hadPowerConnection = false
                 hadControlConnection = false
                 controller.disconnect()
                 scheduleReconnect()
-            }
-        }
-
-        override fun onStoredControlKeyRestored(success: Boolean) {
-            runOnUiThread {
-                if (!restoreControlKey) return@runOnUiThread
-                if (!success) {
-                    stopFailedRecovery()
-                    return@runOnUiThread
-                }
-                restoreControlKey = false
-                restoreControlKeyStarted = false
-                startAutomaticControlIfReady()
-                startConnectionWatchdog()
             }
         }
 
@@ -1908,8 +1880,6 @@ class MainActivity : AppCompatActivity() {
     private fun startSetupWizard() {
         freshSetup = true
         recoveryAttempted = false
-        restoreControlKey = false
-        restoreControlKeyStarted = false
         showSetupWizard(SetupStep.SEARCH_POWER)
         requestDiscovery(DiscoveryTarget.POWER_UNIT)
     }
