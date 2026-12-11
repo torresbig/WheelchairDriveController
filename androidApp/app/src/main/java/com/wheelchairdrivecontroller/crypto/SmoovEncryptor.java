@@ -1,5 +1,6 @@
 package com.wheelchairdrivecontroller.crypto;
 
+import com.wheelchairdrivecontroller.logging.SmoovLogger;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -28,9 +29,11 @@ public final class SmoovEncryptor {
 
     public SmoovEncryptor(byte[] aesKey) {
         if (aesKey == null || aesKey.length != 16) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, "SmoovEncryptor", "Invalid AES key length: " + (aesKey != null ? aesKey.length : "null"));
             throw new IllegalArgumentException("AES key must be 16 bytes");
         }
         this.keySpec = new SecretKeySpec(aesKey, "AES");
+        SmoovLogger.log(SmoovLogger.Level.DEBUG, "SmoovEncryptor", "Encryptor initialized");
     }
 
     /**
@@ -40,6 +43,11 @@ public final class SmoovEncryptor {
      * @return byte-stuffed packet ready to send over BLE Write Characteristic
      */
     public byte[] encryptPacket(byte[] sppData) {
+        if (sppData == null) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, "SmoovEncryptor", "encryptPacket: null input");
+            return null;
+        }
+        SmoovLogger.log(SmoovLogger.Level.DEBUG, "SmoovEncryptor", "Encrypting packet: " + sppData.length + " bytes SPP data");
         // PKCS7 padding
         int blockSize = 16;
         int padLen = blockSize - (sppData.length % blockSize);

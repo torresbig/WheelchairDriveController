@@ -293,4 +293,30 @@
     <string name="diagnostics_empty">Noch keine Diagnoseereignisse vorhanden</string>
     <string name="diagnostics_copied">Diagnose kopiert (QR und Schlüssel werden nicht protokolliert)</string>
     <string name="bluetooth_scan_permissions">Bluetooth-Suche benötigt die angeforderten Berechtigungen.</string>
+
+    <!-- Logging -->
+    <string name="log_viewer_title">Log-Viewer</string>
+    <string name="log_search_hint">Filtern…</string>
+    <string name="log_back_to_list">Zurück zur Liste</string>
+    <string name="log_level">Log-Level</string>
+    <string name="log_level_changed">Log-Level geändert: %1$s</string>
+    <string name="log_export_all">Alle exportieren</string>
+    <string name="log_export">Exportieren</string>
+    <string name="log_export_chooser">Log exportieren über…</string>
+    <string name="log_export_failed">Export fehlgeschlagen</string>
+    <string name="log_delete_all">Alle löschen</string>
+    <string name="log_delete">Löschen</string>
+    <string name="log_delete_all_confirm_title">Alle Logs löschen?</string>
+    <string name="log_delete_all_confirm_message">Alle gespeicherten Log-Dateien werden unwiderruflich gelöscht.</string>
+    <string name="log_delete_confirm_title">Log löschen?</string>
+    <string name="log_delete_confirm_message">Die Datei \"%1$s\" wird gelöscht.</string>
+    <string name="log_deleted_all">Alle Logs gelöscht</string>
+    <string name="log_deleted">Log gelöscht</string>
+    <string name="log_delete_failed">Löschen fehlgeschlagen</string>
+    <string name="log_no_files">Keine Log-Dateien vorhanden</string>
+    <string name="log_no_matches">Keine Treffer für den Filter</string>
+    <string name="refresh">Aktualisieren</string>
+    <string name="logging">Logging</string>
+    <string name="logging_settings">Logging-Einstellungen</string>
+    <string name="open_log_viewer">Log-Viewer öffnen</string>
 </resources>

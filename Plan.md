@@ -24,6 +24,13 @@ Bekannte Komponenten:
 | `SmoovSignalService.kt` | Bereits vorhandener Foreground Service für experimentelle Signalüberwachung und Wiederverbindungsverhalten | Bestehende Service-Architektur prüfen; nicht ungeprüft einen zweiten BLE-Service aufbauen |
 | `SmoovKeyStore.java` | Verschlüsselte Speicherung von Geräteadressen, Schlüsseln und Profilen | Keine Fahrten- oder Standortdaten unüberlegt in den Geräteschlüsselspeicher aufnehmen |
 
+**Referenz-Dokumente für Implementierungsdetails:**
+
+| Dokument | Zweck |
+|---|---|
+| [PROTOCOL.md](PROTOCOL.md) | BLE-Protokoll, SIDs/PIDs, Byte-Layouts, Original-App-Referenzen |
+| [speedOptionPlan.md](speedOptionPlan.md) | **Speed-Option A/B (6↔10 km/h Flag + DriveModeParams bis 20 km/h)** – vollständige Implementierungsspezifikation: PacketBuilder-Methoden, Controller-API, Response-Handling, StatusCallback-Erweiterungen, UI-Kotlin, Test-Checkliste, Byte-Layouts |
+
 Weitere bestätigte Projektmerkmale:
 
 - Android-App mit Kotlin und Java.

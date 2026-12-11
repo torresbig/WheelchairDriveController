@@ -1,5 +1,6 @@
 package com.wheelchairdrivecontroller.crypto;
 
+import com.wheelchairdrivecontroller.logging.SmoovLogger;
 import javax.crypto.Cipher;
 import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
@@ -24,9 +25,11 @@ public final class SmoovDecryptor {
 
     public SmoovDecryptor(byte[] aesKey) {
         if (aesKey == null || aesKey.length != 16) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, "SmoovDecryptor", "Invalid AES key length: " + (aesKey != null ? aesKey.length : "null"));
             throw new IllegalArgumentException("AES key must be 16 bytes");
         }
         this.keySpec = new SecretKeySpec(aesKey, "AES");
+        SmoovLogger.log(SmoovLogger.Level.DEBUG, "SmoovDecryptor", "Decryptor initialized");
     }
 
     /**
@@ -36,7 +39,15 @@ public final class SmoovDecryptor {
      * @return decrypted SPP payload, or {@code null} on failure (CRC, padding, format)
      */
     public byte[] decryptPacket(byte[] stuffedPacket) {
+        if (stuffedPacket == null) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, "SmoovDecryptor", "decryptPacket: null input");
+            return null;
+        }
+        SmoovLogger.log(SmoovLogger.Level.DEBUG, "SmoovDecryptor", "Decrypting packet: " + stuffedPacket.length + " bytes stuffed data");
         DecryptedResult result = decryptVerbose(stuffedPacket);
+        if (result == null) {
+            SmoovLogger.log(SmoovLogger.Level.WARN, "SmoovDecryptor", "Decryption failed (CRC, padding, or format error)");
+        }
         return result != null ? result.sppData : null;
     }
 
@@ -47,6 +58,7 @@ public final class SmoovDecryptor {
         // Remove byte stuffing
         byte[] destuffed = SmoovProtocol.removeDelimiters(stuffedPacket, SmoovProtocol.MAX_FRAME_LENGTH);
         if (destuffed == null || destuffed.length < SmoovProtocol.MIN_PACKET_LENGTH) {
+            SmoovLogger.log(SmoovLogger.Level.WARN, "SmoovDecryptor", "Invalid frame after destuffing: " + (destuffed != null ? destuffed.length : "null"));
             return null;
         }
         if (destuffed[0] != SmoovProtocol.HEADER_MARKER) {

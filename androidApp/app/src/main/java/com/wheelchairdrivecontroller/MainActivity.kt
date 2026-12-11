@@ -48,6 +48,7 @@ import com.wheelchairdrivecontroller.ble.SmoovDriveSettings
 import com.wheelchairdrivecontroller.ble.SmoovBleController.ConnectionState
 import com.wheelchairdrivecontroller.ble.SmoovSignalMonitor
 import com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation
+import com.wheelchairdrivecontroller.logging.SmoovLogger
 
 class MainActivity : AppCompatActivity() {
 
@@ -276,6 +277,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Logger initialisieren (ganz am Anfang für komplettes Session-Logging)
+        SmoovLogger.init(this, SmoovLogger.Level.DEBUG)
+        SmoovLogger.i("MainActivity", "App started, onCreate")
+
         manualDisconnected = lastCustomNonConfigurationInstance == true
         setContentView(R.layout.activity_main)
         speedInMph = getSharedPreferences("display_settings", MODE_PRIVATE).getBoolean("speed_mph", false)
@@ -330,6 +335,10 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.btnOpenSettings).setOnClickListener { navigation.selectedItemId = R.id.navSettings }
         findViewById<Button>(R.id.btnBackToCockpit).setOnClickListener { navigation.selectedItemId = R.id.navControl }
+        findViewById<Button>(R.id.btnLogging).setOnClickListener {
+            SmoovLogger.d("MainActivity", "Opening LogViewer from settings")
+            com.wheelchairdrivecontroller.logging.LogViewerActivity.start(this)
+        }
         findViewById<Button>(R.id.btnSetupWizard).setOnClickListener {
             if (!stopSignalMonitoring()) return@setOnClickListener
             autoConnectRequested = false
@@ -2295,6 +2304,8 @@ class MainActivity : AppCompatActivity() {
             val logView = findViewById<TextView>(R.id.tvDiagnostics)
             logView.text = diagnosticEvents.joinToString("\n")
         }
+        // Auch in Datei loggen (für persistente Analyse)
+        SmoovLogger.d("MainActivity", message)
     }
 
     private fun setupDiagnostic(message: String) {
@@ -2327,6 +2338,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        SmoovLogger.i("MainActivity", "App shutting down, onDestroy")
+        SmoovLogger.shutdown()
         super.onDestroy()
         signalUiHandler.removeCallbacks(signalUiTick)
         batteryHandler.removeCallbacks(batteryPoll)

@@ -17,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.wheelchairdrivecontroller.ble.SmoovBleController
 import com.wheelchairdrivecontroller.ble.SmoovSignalMonitor
+import com.wheelchairdrivecontroller.logging.SmoovLogger
 import java.lang.ref.WeakReference
 
 class SmoovSignalService : Service() {
@@ -65,6 +66,7 @@ class SmoovSignalService : Service() {
             rssi = null
             rssiAt = -1
             recoveryPending = false
+            SmoovLogger.i("SmoovSignalService", "Service start requested: standby=$standby warning=$warning recovery=$recovery")
             val intent = Intent(context, SmoovSignalService::class.java)
                 .putExtra("standby", standby)
                 .putExtra("warning", warning)
@@ -75,11 +77,13 @@ class SmoovSignalService : Service() {
                 active = false
                 controller = null
                 clearInterruption(context)
+                SmoovLogger.e("SmoovSignalService", "Failed to start foreground service: IllegalStateException", e)
                 return false
             } catch (e: SecurityException) {
                 active = false
                 controller = null
                 clearInterruption(context)
+                SmoovLogger.e("SmoovSignalService", "Failed to start foreground service: SecurityException", e)
                 return false
             }
             return true
@@ -89,6 +93,7 @@ class SmoovSignalService : Service() {
             if (!clearInterruption(context)) return false
             active = false
             stopping = true
+            SmoovLogger.i("SmoovSignalService", "Service stop requested")
             context.stopService(Intent(context, SmoovSignalService::class.java))
             return true
         }
@@ -161,10 +166,12 @@ class SmoovSignalService : Service() {
                 ble.disconnect()
                 connectionStartedAt = 0
                 controlConnectedAt = 0
+                SmoovLogger.w("SmoovSignalService", "Lost control connection, starting recovery")
             }
             if (controlConnected && !hadControl) {
                 hadControl = true
                 controlConnectedAt = now
+                SmoovLogger.i("SmoovSignalService", "Control connection established")
             }
             if (recovering && !controlConnected) {
                 reconnect(now)
@@ -182,16 +189,20 @@ class SmoovSignalService : Service() {
                 monitor.invalidate()
                 rssi = null
                 rssiAt = -1
+                SmoovLogger.e("SmoovSignalService", "Recovery probe failed, disconnecting")
             } else if (standbyRequested && !recovering && !ble.isControlUnitInStandby &&
                 !standbyUnconfirmed && now - standbyAt >= STANDBY_TIMEOUT_MS) {
                 standbyUnconfirmed = true
                 warn(R.string.signal_standby_unconfirmed)
+                SmoovLogger.w("SmoovSignalService", "Standby not confirmed within timeout")
             }
             if (wakePending && !wakeTimedOut && now - wakeStartedAt >= CONNECT_TIMEOUT_MS) {
                 wakeTimedOut = true
                 warn(R.string.signal_resume_failed)
+                SmoovLogger.e("SmoovSignalService", "Wake/resume timed out")
             }
             if (wakePending && ble.getControlUnitSystemMode() == 1 && !ble.isWakeConfirmationPending) {
+                SmoovLogger.i("SmoovSignalService", "Active mode confirmed, finishing recovery")
                 finishRecovery()
             }
             if (controlConnected) {
@@ -242,6 +253,7 @@ class SmoovSignalService : Service() {
         val shared = controller
         if (!active || shared == null || intent == null ||
             !intent.hasExtra("standby") || !intent.hasExtra("warning") || !intent.hasExtra("recovery")) {
+            SmoovLogger.w("SmoovSignalService", "onStartCommand: invalid intent or not active, stopping self")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -254,13 +266,16 @@ class SmoovSignalService : Service() {
             monitor = SmoovSignalMonitor(standby, warning, recovery)
             address = ble.keyStore.loadDeviceAddress()
         } catch (e: IllegalArgumentException) {
+            SmoovLogger.e("SmoovSignalService", "Invalid signal configuration", e)
             fail(getString(R.string.signal_configuration_error))
             return START_NOT_STICKY
         } catch (e: IllegalStateException) {
+            SmoovLogger.e("SmoovSignalService", "Failed to read stored setup", e)
             fail(getString(R.string.saved_setup_read_error))
             return START_NOT_STICKY
         }
         if (address == null) {
+            SmoovLogger.e("SmoovSignalService", "No device address stored")
             fail(getString(R.string.reconnect_no_address))
             return START_NOT_STICKY
         }
@@ -268,13 +283,16 @@ class SmoovSignalService : Service() {
         try {
             startForeground(SERVICE_ID, notification(getString(R.string.signal_running), SERVICE_CHANNEL))
         } catch (e: SecurityException) {
+            SmoovLogger.e("SmoovSignalService", "SecurityException starting foreground", e)
             fail(getString(R.string.signal_bluetooth_lost))
             return START_NOT_STICKY
         } catch (e: IllegalStateException) {
+            SmoovLogger.e("SmoovSignalService", "IllegalStateException starting foreground", e)
             fail(getString(R.string.signal_start_failed))
             return START_NOT_STICKY
         }
         hadControl = ble.isControlEndpointConnected
+        SmoovLogger.i("SmoovSignalService", "Service started: standby=$standby warning=$warning recovery=$recovery address=$address hadControl=$hadControl")
         setStatus(R.string.signal_running)
         handler.post(tick)
         return START_NOT_STICKY
@@ -312,10 +330,12 @@ class SmoovSignalService : Service() {
         recoveryPending = true
         standbyAt = SystemClock.elapsedRealtime()
         ble.setSignalSpeedBlocked(true)
+        SmoovLogger.i("SmoovSignalService", "Requesting standby due to weak signal")
         warn(R.string.signal_standby_requested)
         if (!ble.stop32(true)) {
             standbyUnconfirmed = true
             warn(R.string.signal_standby_unconfirmed)
+            SmoovLogger.w("SmoovSignalService", "Standby command failed")
         }
     }
 
@@ -329,6 +349,7 @@ class SmoovSignalService : Service() {
         probeStarted = false
         wakePending = false
         ble.setSignalSpeedBlocked(true)
+        SmoovLogger.e("SmoovSignalService", "Signal measurement timeout, starting recovery")
         warn(R.string.signal_measurement_timeout)
         ble.disconnect()
         hadControl = false
@@ -339,6 +360,7 @@ class SmoovSignalService : Service() {
     private fun advanceRecovery(now: Long) {
         if (wakePending) {
             if (ble.getControlUnitSystemMode() == 1 && !ble.isWakeConfirmationPending) {
+                SmoovLogger.i("SmoovSignalService", "Wake pending, active mode confirmed")
                 finishRecovery()
             }
             return
@@ -350,19 +372,24 @@ class SmoovSignalService : Service() {
                     wakePending = true
                     wakeTimedOut = false
                     wakeStartedAt = now
+                    SmoovLogger.i("SmoovSignalService", "Signal session released, requesting resume")
                     setStatus(R.string.signal_resume_requested)
                 } else {
+                    SmoovLogger.w("SmoovSignalService", "Failed to release signal session")
                     setStatus(R.string.signal_resume_failed)
                 }
             } else if (!probeStarted && ble.canStartControlEndpointProbe()) {
                 probeStarted = true
                 probeStartedAt = now
                 monitor.invalidate()
+                SmoovLogger.i("SmoovSignalService", "Starting control endpoint probe")
                 setStatus(R.string.signal_probe_started)
                 if (!ble.startControlEndpointProbe()) {
+                    SmoovLogger.w("SmoovSignalService", "Failed to start control endpoint probe")
                     setStatus(R.string.signal_probe_failed)
                 }
             } else if (ble.isControlUnitReadyForCommands && ble.getControlUnitSystemMode() == 1) {
+                SmoovLogger.i("SmoovSignalService", "Control unit ready and active, finishing recovery")
                 finishRecovery()
             }
             return
@@ -374,8 +401,10 @@ class SmoovSignalService : Service() {
                 wakePending = true
                 wakeTimedOut = false
                 wakeStartedAt = now
+                SmoovLogger.i("SmoovSignalService", "Wake command sent, waiting for confirmation")
                 setStatus(R.string.signal_resume_requested)
             } else {
+                SmoovLogger.w("SmoovSignalService", "Wake command failed")
                 setStatus(R.string.signal_resume_failed)
             }
         } else if (now - standbyAt >= STANDBY_TIMEOUT_MS) {
@@ -383,6 +412,7 @@ class SmoovSignalService : Service() {
             probeStarted = false
             monitor.invalidate()
             rssi = null
+            SmoovLogger.w("SmoovSignalService", "Standby timeout, transitioning to recovery")
             setStatus(R.string.signal_standby_unconfirmed)
             ble.disconnect()
             hadControl = false
@@ -391,6 +421,7 @@ class SmoovSignalService : Service() {
     }
 
     private fun finishRecovery() {
+        SmoovLogger.i("SmoovSignalService", "Recovery finished, active mode resumed")
         recovering = false
         recoveryPending = false
         standbyRequested = false
@@ -459,6 +490,7 @@ class SmoovSignalService : Service() {
     private fun fail(message: String) {
         status = message
         active = false
+        SmoovLogger.e("SmoovSignalService", "Service failed: $message")
         if (::ble.isInitialized) {
             ble.disconnect()
             ble.setSignalSpeedBlocked(false)
@@ -470,6 +502,7 @@ class SmoovSignalService : Service() {
     }
 
     override fun onDestroy() {
+        SmoovLogger.i("SmoovSignalService", "Service destroyed")
         handler.removeCallbacksAndMessages(null)
         val interrupted = active
         if (interrupted) status = getString(R.string.signal_interrupted)

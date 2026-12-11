@@ -1,5 +1,7 @@
 package com.wheelchairdrivecontroller.crypto;
 
+import com.wheelchairdrivecontroller.logging.SmoovLogger;
+
 /**
  * Converts an Alber SMOOV / e-motion QR code string into a 16-byte AES-128 key.
  *
@@ -35,9 +37,11 @@ public final class SmoovKeyDerivation {
      */
     public static byte[] qrToKey(String qrCode) {
         if (qrCode == null) {
+            SmoovLogger.log(SmoovLogger.Level.WARN, "SmoovKeyDerivation", "qrToKey: null input");
             return null;
         }
         if (qrCode.length() != QR_LENGTH) {
+            SmoovLogger.log(SmoovLogger.Level.WARN, "SmoovKeyDerivation", "qrToKey: invalid length " + qrCode.length() + " (expected 22)");
             return null;
         }
 

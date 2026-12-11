@@ -23,6 +23,7 @@ import com.wheelchairdrivecontroller.crypto.SmoovEncryptor;
 import com.wheelchairdrivecontroller.crypto.SmoovKeyDerivation;
 import com.wheelchairdrivecontroller.crypto.SmoovPacketBuilder;
 import com.wheelchairdrivecontroller.crypto.SmoovProtocol;
+import com.wheelchairdrivecontroller.logging.SmoovLogger;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -712,15 +713,18 @@ public class SmoovBleController {
     private boolean connectPowerUnit(String macAddress, boolean freshSetup) {
         if (!isBluetoothEnabled()) {
             Log.e(TAG, "Bluetooth not enabled");
+            SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Bluetooth not enabled");
             notifyError("Bluetooth not enabled");
             return false;
         }
 
         puAddress = normalizeMacAddress(macAddress);
         if (puAddress == null) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Invalid Power Unit MAC address");
             notifyError("Ungültige Power-Unit-MAC-Adresse");
             return false;
         }
+        SmoovLogger.log(SmoovLogger.Level.INFO, TAG, "Connecting to Power Unit: " + redactAddress(puAddress) + (freshSetup ? " (fresh setup)" : ""));
         clearPowerQrFingerprint();
         if (controlProbeKey != null) Arrays.fill(controlProbeKey, (byte) 0);
         controlProbeKey = null;
@@ -736,8 +740,10 @@ public class SmoovBleController {
             if (savedControlAddress != null && cuAddress == null) {
                 throw new IllegalStateException("Gespeicherte Bedieneinheit-Adresse ist ungültig");
             }
+            SmoovLogger.log(SmoovLogger.Level.DEBUG, TAG, "Loaded stored keys: PU=" + (powerUnitKey != null) + " CU=" + (controlProbeKey != null) + " CUAddr=" + (cuAddress != null));
         } catch (RuntimeException e) {
             Log.e(TAG, "Failed to read stored keys for " + redactAddress(puAddress), e);
+            SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Failed to read stored keys", e);
             notifyError("Gespeicherte Schlüssel konnten nicht gelesen werden");
             return false;
         }
@@ -754,11 +760,14 @@ public class SmoovBleController {
                     profileSnapshots[profile] = saved;
                 }
             }
+            SmoovLogger.log(SmoovLogger.Level.DEBUG, TAG, "Loaded drive profiles from keystore");
         } catch (IllegalArgumentException | IllegalStateException e) {
             Arrays.fill(profileSnapshots, null);
+            SmoovLogger.log(SmoovLogger.Level.WARN, TAG, "Failed to load drive profiles", e);
             notifyError("Gespeicherte Fahrprofile konnten nicht geladen werden; Profilwechsel gesperrt");
         }
         notifyDiagnostic("GATT-Verbindungsversuch zur Power Unit " + redactAddress(puAddress));
+        SmoovLogger.log(SmoovLogger.Level.INFO, TAG, "Starting GATT connection to " + redactAddress(puAddress));
         puConnected = false;
         puGattReady = false;
         puPaired = false;
@@ -780,12 +789,14 @@ public class SmoovBleController {
         puDevice = bluetoothAdapter.getRemoteDevice(puAddress);
         if (puDevice == null) {
             Log.e(TAG, "Power Unit device not found: " + redactAddress(puAddress));
+            SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Power Unit device not found: " + redactAddress(puAddress));
             notifyError("Device not found");
             return false;
         }
 
         puGatt = puDevice.connectGatt(context, false, puGattCallback);
         if (puGatt == null) {
+            SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Failed to start GATT connection");
             notifyError("GATT-Verbindungsversuch zur Power Unit konnte nicht gestartet werden");
             notifyConnectionStateChanged();
             return false;
@@ -2291,18 +2302,21 @@ public class SmoovBleController {
     private final BluetoothGattCallback puGattCallback = new BluetoothGattCallback() {
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
-            Log.d(TAG, "PU GATT connection callback: status=" + status + ", newState=" + newState);
+            String stateStr = newState == BluetoothProfile.STATE_CONNECTED ? "CONNECTED" :
+                             newState == BluetoothProfile.STATE_DISCONNECTED ? "DISCONNECTED" :
+                             newState == BluetoothProfile.STATE_CONNECTING ? "CONNECTING" : "DISCONNECTING";
+            SmoovLogger.log(SmoovLogger.Level.DEBUG, TAG, "PU GATT connection callback: status=" + status + ", newState=" + stateStr);
             notifyDiagnostic("PU GATT callback: status=" + status + ", newState=" + newState);
             mainHandler.post(() -> {
                 if (gatt != puGatt) return;
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
-                    Log.d(TAG, "PU GATT connected, discovering services...");
+                    SmoovLogger.log(SmoovLogger.Level.INFO, TAG, "PU GATT connected, discovering services...");
                     puConnected = true;
                     setConnectionState(ConnectionState.CONNECTED);
                     requestMtuBeforeDiscovery(gatt, "Power Unit");
                 } else if (status != BluetoothGatt.GATT_SUCCESS
                         || newState == BluetoothProfile.STATE_DISCONNECTED) {
-                    Log.w(TAG, "PU GATT disconnected");
+                    SmoovLogger.log(SmoovLogger.Level.WARN, TAG, "PU GATT disconnected, status=" + status + ", state=" + stateStr);
                     if (switchingToControlEndpoint && status == BluetoothGatt.GATT_SUCCESS) {
                         notifyDiagnostic("F6 getrennt; starte 32-GATT-Diagnose");
                         connectControlEndpointDiagnostic();
@@ -2352,11 +2366,14 @@ public class SmoovBleController {
                     puWriteChar = null;
                     puNotifyChar = null;
                     if (pairingPhase == PairingPhase.POWER_UNIT_PAIRING) {
+                        SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Power Unit disconnected during pairing");
                         notifyError("Power Unit disconnected during pairing");
                     }
                     if (status != BluetoothGatt.GATT_SUCCESS) {
+                        SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Connection failed: Bluetooth status " + status);
                         notifyError("Verbindung zum Antrieb fehlgeschlagen: Bluetooth-Status " + status);
                     } else if (disconnectedBeforeGattReady) {
+                        SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Disconnected before GATT ready");
                         notifyError("Verbindung zum Antrieb vor abgeschlossener Bluetooth-Einrichtung getrennt");
                     }
                     notifyConnectionStateChanged();
@@ -2472,19 +2489,26 @@ public class SmoovBleController {
 
         @Override
         public void onConnectionStateChange(BluetoothGatt gatt, int status, int newState) {
+            String stateStr = newState == BluetoothProfile.STATE_CONNECTED ? "CONNECTED" :
+                             newState == BluetoothProfile.STATE_DISCONNECTED ? "DISCONNECTED" :
+                             newState == BluetoothProfile.STATE_CONNECTING ? "CONNECTING" : "DISCONNECTING";
+            SmoovLogger.log(SmoovLogger.Level.DEBUG, TAG, "32 GATT connection callback: status=" + status + ", newState=" + stateStr);
             mainHandler.post(() -> {
                 if (gatt != cuGatt) return;
                 notifyDiagnostic("32 GATT callback: status=" + status + ", newState=" + newState);
                 if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
+                    SmoovLogger.log(SmoovLogger.Level.INFO, TAG, "32 GATT connected, discovering services...");
                     cuConnected = true;
                     notifyDiagnostic("32 Bluetooth-Bond-Status=" + gatt.getDevice().getBondState()
                             + " (getrennt vom SMOOV-Pairing)");
                     notifyConnectionStateChanged();
                     notifyWorkflowStatus("32 BLE verbunden; GATT-Dienste werden untersucht. Kein Pairing-Abschluss nachgewiesen.");
                     if (!gatt.discoverServices()) {
+                        SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "Failed to start 32 GATT service discovery");
                         notifyError("32: GATT-Service-Suche konnte nicht gestartet werden");
                     }
                 } else if (status != BluetoothGatt.GATT_SUCCESS || newState == BluetoothProfile.STATE_DISCONNECTED) {
+                    SmoovLogger.log(SmoovLogger.Level.WARN, TAG, "32 GATT disconnected, status=" + status + ", state=" + stateStr);
                     boolean manualSessionEnd = manualControlDisconnectGatt == gatt;
                     if (manualSessionEnd) manualControlDisconnectGatt = null;
                     cuConnected = false;
@@ -2508,6 +2532,7 @@ public class SmoovBleController {
                             ? "32 getrennt; CU-Key-Übertragung läuft noch."
                             : "32 getrennt; Pairing- und Authentifizierungsstatus unbekannt. Für eine neue Sitzung den CU-QR erneut scannen.");
                     if (status != BluetoothGatt.GATT_SUCCESS) {
+                        SmoovLogger.log(SmoovLogger.Level.ERROR, TAG, "32 GATT connection failed: Status " + status);
                         notifyError("32 GATT-Verbindung fehlgeschlagen: Status " + status);
                     }
                     if (manualSessionEnd) {
@@ -2515,6 +2540,7 @@ public class SmoovBleController {
                                 && newState == BluetoothProfile.STATE_DISCONNECTED) {
                             readErrorAfterControlDisconnect();
                         } else {
+                            SmoovLogger.log(SmoovLogger.Level.WARN, TAG, "Manual session end not cleanly confirmed");
                             notifyError("Fehlerstatus nach 32-Trennung nicht abgefragt: Trennung nicht bestätigt");
                         }
                     }
